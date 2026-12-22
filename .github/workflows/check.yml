@@ -1,0 +1,225 @@
+name: Check
+
+on:
+  push:
+    branches: ['check/**', main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  interface:
+    name: LoomUI on macOS
+    if: github.ref_name == 'main' || startsWith(github.ref_name, 'check/ui-')
+    # Xcode 26 gives up on type-checking some upstream tests, and telegram-macos builds with this image too.
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      FLAGS: --build-system native --disable-index-store -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      # Git gives every file a new time, and the Swift build compares times. A time made from the content
+      # lets a restored build skip what did not change. Cargo only looks for newer files, so Rust keeps its own times.
+      - &times
+        name: Set file times from the contents
+        shell: python3 {0}
+        run: |
+          import os, subprocess
+          listing = subprocess.run(["git", "ls-files", "-sz", "--", ".", ":!Devkit/gpui", ":!Devkit/media"], stdout=subprocess.PIPE, check=True).stdout.decode()
+          for entry in filter(None, listing.split("\0")):
+              about, path = entry.split("\t", 1)
+              mode, blob, stage = about.split()
+              if mode.startswith("100"):
+                  os.utime(path, (10**9 + int(blob[:7], 16),) * 2)
+      - id: base
+        run: |
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build/*
+            !.build/debug
+          key: base-interface-${{ steps.base.outputs.image }}-${{ hashFiles('Package.swift', 'Sources/**/*.c', 'Sources/**/*.h', 'Sources/**/*.modulemap') }}-${{ github.sha }}
+          restore-keys: |
+            base-interface-${{ steps.base.outputs.image }}-${{ hashFiles('Package.swift', 'Sources/**/*.c', 'Sources/**/*.h', 'Sources/**/*.modulemap') }}-
+      - name: Keep only the LoomUI tests
+        run: |
+          echo 'package.targets.removeAll { $0.name.hasSuffix("Tests") && !$0.name.hasPrefix("LoomUI") }' >> Package.swift
+          swift package describe --type json > /dev/null
+      - name: Build LoomUI
+        run: |
+          mkdir -p logs
+          swift build --target LoomUI $FLAGS 2>&1 | tee logs/interface.log
+      - name: Build the tests
+        run: swift build --product LoomPackageTests $FLAGS 2>&1 | tee logs/build.log
+      - uses: actions/cache/save@v4
+        if: github.ref_name == 'main'
+        with:
+          path: |
+            .build/*
+            !.build/debug
+          key: ${{ steps.build.outputs.cache-primary-key }}
+      - name: Test
+        run: |
+          filter=$(tr -d '\r\n' < .check-filter)
+          test -n "$filter"
+          swift test --skip-build --filter "$filter" $FLAGS 2>&1 | tee logs/test.log
+          grep -qE 'Executed [1-9][0-9]* tests?,' logs/test.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '```'
+            echo "filter: $(cat .check-filter)"
+            grep -hE 'error:' logs/*.log | sort -u | head -40 || true
+            grep -hE 'Executed [0-9]+ tests?' logs/test.log | tail -1 || true
+            grep -hE ' skipped ' logs/test.log | sort -u | head -40 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-macos
+          if-no-files-found: ignore
+          path: logs/
+
+  desktop:
+    name: LoomDesktop on ${{ matrix.os }}
+    if: ${{ !startsWith(github.ref_name, 'check/ui-') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install GPUI Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config
+      - name: Import Swift signing keys for Swiftly
+        if: runner.os == 'Linux'
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - *times
+      - id: base
+        run: |
+          swift --version
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+          host=$GITHUB_WORKSPACE/.host
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cygpath -w "$host" >> "$GITHUB_PATH"
+            host=$(cygpath -m "$host")
+          fi
+          echo "LOOM_HOST_LIBRARY=$host" >> "$GITHUB_ENV"
+      - id: host
+        uses: actions/cache/restore@v4
+        with:
+          path: .host
+          key: host-${{ matrix.os }}-${{ hashFiles('Devkit/gpui/**', 'Devkit/media/**') }}
+      - id: cargo
+        if: steps.host.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: cargo-${{ matrix.os }}-${{ hashFiles('Devkit/gpui/Cargo.lock', 'Devkit/gpui/rust-toolchain.toml') }}
+          restore-keys: cargo-${{ matrix.os }}-
+      - name: Build the Rust library
+        if: steps.host.outputs.cache-hit != 'true'
+        working-directory: Devkit/gpui
+        run: |
+          case "$RUNNER_OS" in
+            Linux) name=libloom_gpui.so; link=(-- -C "link-arg=-Wl,-soname,$name") ;;
+            Windows) name=loom_gpui.dll; link=() ;;
+          esac
+          library=$(cargo rustc --release --locked --lib --crate-type cdylib --features capture --message-format=json-render-diagnostics "${link[@]}" | python3 ../desktop/package-library.py "$name")
+          mkdir -p "$LOOM_HOST_LIBRARY"
+          cp "$library/$name" "$LOOM_HOST_LIBRARY/"
+          if [[ "$RUNNER_OS" == Windows ]]; then cp "$library/loom_gpui.dll.lib" "$LOOM_HOST_LIBRARY/loom_gpui.lib"; fi
+          ls -l "$LOOM_HOST_LIBRARY"
+      - uses: actions/cache/save@v4
+        if: steps.host.outputs.cache-hit != 'true'
+        with:
+          path: .host
+          key: ${{ steps.host.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: github.ref_name == 'main' && steps.host.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+      - id: build
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Devkit/desktop/.build/*
+            !Devkit/desktop/.build/debug
+          key: base-desktop-${{ steps.base.outputs.image }}-${{ hashFiles('Package.swift', 'Devkit/desktop/Package.swift', 'Sources/**/*.c', 'Sources/**/*.h', 'Sources/**/*.modulemap', 'Devkit/desktop/Sources/**/*.c', 'Devkit/desktop/Sources/**/*.h') }}-${{ github.sha }}
+          restore-keys: |
+            base-desktop-${{ steps.base.outputs.image }}-${{ hashFiles('Package.swift', 'Devkit/desktop/Package.swift', 'Sources/**/*.c', 'Sources/**/*.h', 'Sources/**/*.modulemap', 'Devkit/desktop/Sources/**/*.c', 'Devkit/desktop/Sources/**/*.h') }}-
+      - name: Build the tests
+        working-directory: Devkit/desktop
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          swift build --build-tests 2>&1 | tee "$GITHUB_WORKSPACE/logs/build.log"
+      - uses: actions/cache/save@v4
+        if: github.ref_name == 'main'
+        with:
+          path: |
+            Devkit/desktop/.build/*
+            !Devkit/desktop/.build/debug
+          key: ${{ steps.build.outputs.cache-primary-key }}
+      - name: Test
+        working-directory: Devkit/desktop
+        run: |
+          filter=$(tr -d '\r\n' < "$GITHUB_WORKSPACE/.check-filter")
+          test -n "$filter"
+          skip=()
+          # WarningTests ends the whole test process on this machine until TelegramMessenger/Loom#1435 is merged.
+          if [[ "$RUNNER_OS" == Windows ]]; then skip=(--skip WarningTests); fi
+          swift test --filter "$filter" "${skip[@]}" 2>&1 | tee "$GITHUB_WORKSPACE/logs/test.log"
+          grep -qE 'Executed [1-9][0-9]* tests?,' "$GITHUB_WORKSPACE/logs/test.log"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '```'
+            grep -hE 'error:' logs/*.log | sort -u | head -40 || true
+            grep -hE 'Executed [0-9]+ tests?' logs/test.log | tail -1 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: logs/

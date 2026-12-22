@@ -19,6 +19,7 @@ final class WarningTests: XCTestCase {
         var recorded: [String] = []
         Log.record = { recorded.append($0) }
         defer { Log.record = nil }
+        _ = FileHandle.standardError
         fflush(nil)
         let kept = duplicate(2)
         shut(2)
