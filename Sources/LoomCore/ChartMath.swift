@@ -77,10 +77,12 @@ public enum ChartMath {
         visible: [Bool],
         weights: [Double]? = nil,
         window: Range<Int>,
-        dualAxis: Bool
+        dualAxis: Bool,
+        currency: String = ""
     ) -> (left: ClosedRange<Double>, right: ClosedRange<Double>?) {
+        let zeroRange = 0...(currency == "TON" ? 1_000_000_000.0 : 1.0)
         guard !data.isEmpty, window.lowerBound < window.upperBound else {
-            return (0...1, dualAxis ? (0...1) : nil)
+            return (zeroRange, dualAxis ? (0...1) : nil)
         }
         if type == .percent { return (0...100, nil) }
         if type == .pie { return (0...1, nil) }
@@ -94,10 +96,9 @@ public enum ChartMath {
                 let s = series[only]
                 let weight = w[only]
                 if let mm = s.minMax(in: window) {
-                    let top = Swift.max(0, mm.max * weight)
-                    return (0...Swift.max(top, 1e-9), nil)
+                    return (rangeFromZero(to: mm.max * weight, orZero: zeroRange), nil)
                 }
-                return (0...1, nil)
+                return (zeroRange, nil)
             }
             var maxSum = 0.0
             let lo = Swift.max(0, window.lowerBound)
@@ -137,7 +138,7 @@ public enum ChartMath {
                     }
                 }
             }
-            return (0...Swift.max(maxSum, 1e-9), nil)
+            return (rangeFromZero(to: maxSum, orZero: zeroRange), nil)
         }
 
         if type == .bars || (type == .step && !dualAxis) {
@@ -147,16 +148,16 @@ public enum ChartMath {
                     maxVal = Swift.max(maxVal, mm.max * w[si])
                 }
             }
-            return (0...Swift.max(maxVal, 1e-9), nil)
+            return (rangeFromZero(to: maxVal, orZero: zeroRange), nil)
         }
 
         if dualAxis && series.count >= 2 {
             let r0 = series[0].minMax(in: window) ?? (0, 1)
             let r1 = series[1].minMax(in: window) ?? (0, 1)
             if type == .step {
-                return (0...Swift.max(1e-9, r0.max), 0...Swift.max(1e-9, r1.max))
+                return (rangeFromZero(to: r0.max, orZero: zeroRange), rangeFromZero(to: r1.max, orZero: 0...1))
             }
-            return (normalizeSpan(r0.min, r0.max), normalizeSpan(r1.min, r1.max))
+            return (normalizeSpan(r0.min, r0.max, orZero: zeroRange), normalizeSpan(r1.min, r1.max, orZero: 0...1))
         }
 
         var loVal = Double.infinity
@@ -168,15 +169,19 @@ public enum ChartMath {
             }
         }
         if !loVal.isFinite || !hiVal.isFinite {
-            return (0...1, nil)
+            return (zeroRange, nil)
         }
         if type == .area && loVal > 0 { loVal = 0 }
-        return (normalizeSpan(loVal, hiVal), nil)
+        return (normalizeSpan(loVal, hiVal, orZero: zeroRange), nil)
     }
 
-    private static func normalizeSpan(_ lo: Double, _ hi: Double) -> ClosedRange<Double> {
+    private static func rangeFromZero(to peak: Double, orZero zeroRange: ClosedRange<Double>) -> ClosedRange<Double> {
+        peak > 0 ? 0...Swift.max(peak, 1e-9) : zeroRange
+    }
+
+    private static func normalizeSpan(_ lo: Double, _ hi: Double, orZero zeroRange: ClosedRange<Double>) -> ClosedRange<Double> {
         if hi <= lo {
-            if lo == 0 { return 0...1 }
+            if lo == 0 { return zeroRange }
             return lo < 0 ? (lo * 2)...0 : 0...(hi * 2)
         }
         return lo...hi

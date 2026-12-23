@@ -228,6 +228,17 @@ final class ChartTests: XCTestCase {
         XCTAssertEqual(visible, ["y1"])
     }
 
+    func testRevenueChartWithoutRevenueRunsToOneTon() throws {
+        let document = try LoomCompiler.compile("""
+        Chart(type: .stackedBars, series: [["id": "y0", "name": "Revenue", "values": [0, 0, 0]]],
+              x: [1704067200, 1704153600, 1704240000], currency: "TON", rate: 4)
+        """)
+        let root = try XCTUnwrap(LoomRuntime(document: document).root)
+        let plot = ChartState.of(root).plot(CGSize(width: 400, height: 250))
+        XCTAssertEqual(plot.leftTicks.map(\.value), [0, 250_000_000, 500_000_000, 750_000_000])
+        XCTAssertEqual(plot.rightTicks.map(\.label), ["~$0.000", "~$1.000", "~$2.0", "~$3.0"])
+    }
+
     func testBarsOfGroupedAndStackedChartsFitThePlot() {
         let days = (0..<7).map { 1_704_067_200 + Double($0) * 86_400 }
         let data = ChartData(x: days, series: [

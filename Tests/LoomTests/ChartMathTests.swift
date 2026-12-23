@@ -229,13 +229,69 @@ final class ChartMathTests: XCTestCase {
         let series = [a, b, a].map { ChartSeries(id: "", name: "", color: nil, darkColor: nil, values: $0) }
         let data = ChartData(x: (0..<n).map { Double($0) }, series: series)
         for window in [0..<n, 1..<(n - 1), 17..<933, 32..<932, 64..<128, 933..<934] {
-            var peak = 1e-9
+            var peak = 0.0
             for i in window {
                 peak = max(peak, max(0, a[i]) * 0.75 + max(0, b[i]) * 0.5)
             }
+            if peak == 0 { peak = 1 }
             for type in [ChartType.stackedArea, .stackedBars] {
                 let range = ChartMath.visibleYRange(data: data, type: type, visible: [], weights: [0.75, 0.5, 0], window: window, dualAxis: false)
                 XCTAssertEqual(range.left, 0...peak)
+            }
+        }
+    }
+
+    private static let rangedTypes = ChartType.allCases.filter { $0 != .percent && $0 != .pie }
+
+    private func axis(
+        _ type: ChartType, _ rows: [[Double]], visible: [Bool] = [], currency: String = "", rate: Double? = nil
+    ) -> (range: ClosedRange<Double>, ticks: [ChartYTick]) {
+        let series = rows.map { ChartSeries(id: "", name: "", color: nil, darkColor: nil, values: $0) }
+        let data = ChartData(x: rows[0].indices.map { Double($0) }, series: series)
+        let range = ChartMath.visibleYRange(data: data, type: type, visible: visible, window: 0..<data.count, dualAxis: false, currency: currency).left
+        let scale = ChartMath.verticalScale(range: range, plotHeight: 175)
+        return (range, ChartMath.verticalTicks(scale: scale, displayedRange: scale.range, currency: currency, rate: rate))
+    }
+
+    func testAxisWithoutPositiveValuesRunsToOneUnit() {
+        for type in Self.rangedTypes {
+            for count in [1, 7, 300] {
+                let zeros = [Double](repeating: 0, count: count)
+                for rows in [[zeros], [zeros, zeros]] {
+                    let plain = axis(type, rows)
+                    XCTAssertEqual(plain.range, 0...1, "\(type)")
+                    XCTAssertEqual(plain.ticks.map(\.value), [0, 0.25, 0.5, 0.75], "\(type)")
+                    XCTAssertTrue(plain.ticks.allSatisfy { $0.label.count <= 4 }, "\(type)")
+                    let ton = axis(type, rows, currency: "TON")
+                    XCTAssertEqual(ton.range, 0...1_000_000_000, "\(type)")
+                    XCTAssertEqual(ton.ticks.map(\.label), plain.ticks.map(\.label), "\(type)")
+                    XCTAssertEqual(axis(type, rows, currency: "TON", rate: 4).ticks.map(\.label), ["~$0.000", "~$1.000", "~$2.0", "~$3.0"], "\(type)")
+                }
+            }
+            XCTAssertEqual(axis(type, [[5, 9], [3, 1]], visible: [false, false]).range, 0...1, "\(type)")
+        }
+        for type in [ChartType.bars, .stackedBars, .stackedArea, .step] {
+            XCTAssertEqual(axis(type, [[-3, 0]]).range, 0...1, "\(type)")
+            XCTAssertEqual(axis(type, [[-3, 0], [-1, -2]]).range, 0...1, "\(type)")
+        }
+    }
+
+    func testDualAxisWithOneZeroSeriesKeepsTheOtherScale() {
+        let data = ChartData.parse(x: [0, 1], series: [["values": [0, 0]], ["values": [0, 40]]])
+        for type in [ChartType.line, .step] {
+            let range = ChartMath.visibleYRange(data: data, type: type, visible: [true, true], window: 0..<2, dualAxis: true, currency: "TON")
+            XCTAssertEqual(range.left, 0...1_000_000_000)
+            XCTAssertEqual(range.right, 0...40)
+            let zeros = ChartMath.visibleYRange(data: data, type: type, visible: [true, true], window: 0..<1, dualAxis: true, currency: "TON")
+            XCTAssertEqual(zeros.right, 0...1)
+        }
+    }
+
+    func testAxisStillFollowsTheSmallestPositiveValue() {
+        for type in Self.rangedTypes {
+            for currency in ["", "TON"] {
+                XCTAssertEqual(axis(type, [[0, 0.002]], currency: currency).range, 0...0.002, "\(type)")
+                XCTAssertEqual(axis(type, [[0, 3]], currency: currency).range, 0...3, "\(type)")
             }
         }
     }

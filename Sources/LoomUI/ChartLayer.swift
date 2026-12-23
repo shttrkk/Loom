@@ -532,7 +532,8 @@ final class ChartLayer: LoomLayer {
             visible: visibleMask,
             weights: motion.targetWeights,
             window: window,
-            dualAxis: options.dualAxis
+            dualAxis: options.dualAxis,
+            currency: options.currency
         )
         var nextLeftScale = ChartMath.verticalScale(range: yBounds.left, plotHeight: height, percent: effectiveType == .percent)
         var nextRightScale: ChartVerticalScale?

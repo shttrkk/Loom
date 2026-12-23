@@ -122,7 +122,7 @@ struct ChartPlot {
             return
         }
         let window = ChartMath.verticalScaleWindow(x: data.x, range: range, leadingInterval: ChartPlane.leading(data, type))
-        let limits = ChartMath.visibleYRange(data: data, type: type, visible: mask, window: window, dualAxis: options.dualAxis)
+        let limits = ChartMath.visibleYRange(data: data, type: type, visible: mask, window: window, dualAxis: options.dualAxis, currency: options.currency)
         var left = ChartMath.verticalScale(range: limits.left, plotHeight: area.height, percent: type == .percent), right: ChartVerticalScale?
         if let limit = limits.right {
             let both = ChartMath.alignedVerticalScales(left: left, right: ChartMath.verticalScale(range: limit, plotHeight: area.height),

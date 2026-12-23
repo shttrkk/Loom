@@ -188,7 +188,7 @@ Charts take columnar arrays rather than a record per point, so 10,000+ points st
 
 ## Axes, formatting and zoom
 
-- **Y axis.** The tick interval comes from the visible value span and an 85 pt target spacing, using steps of `8, 5, 2.5, 2, 1 × 10^k`. The upper bound has no label. Values group thousands with a space and switch to `K` at 10,000 and `M` at 1,000,000.
+- **Y axis.** The tick interval comes from the visible value span and an 85 pt target spacing, using steps of `8, 5, 2.5, 2, 1 × 10^k`. The upper bound has no label. When every visible value is zero the axis is scaled for a value of 1, or 1 TON with `currency: "TON"`; so are bars, steps and stacks without a positive value. Values group thousands with a space and switch to `K` at 10,000 and `M` at 1,000,000.
 - **Dual Y axes.** Each axis has its own interval and its series' colour; both use the larger tick count so gridlines align.
 - **Percent.** Fixed `0, 25, 50, 75, 100` ticks.
 - **Currency.** The left axis shows TON (`value / 1e9`, up to nine trimmed decimals, a diamond icon) or XTR (a decimal and a star icon). The right axis shows the converted value with a `~$` prefix and one or three decimals.
