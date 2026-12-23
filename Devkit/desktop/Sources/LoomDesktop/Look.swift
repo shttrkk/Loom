@@ -63,16 +63,15 @@ final class Look {
     private static func surface(_ e: Element, _ palette: Palette) -> Surface {
         let s = e.style
         guard e.kind != .textField, e.kind != .searchField, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty, s.gradient == .null, s.backdrop == .null,
-              s.borderSides == .null, s.mask == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
-        let ink: Ink?
-        switch e.kind {
-        case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
-        case .divider, .slider, .progress, .toggle, .segments, .stepSlider, .radialProgress: ink = nil
-        default: ink = palette.ink(s.background)
-        }
+              s.borderSides == .null, s.mask == .null, s.shader == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
+        let ink = Painter.fill(e, palette)
         let border = e.kind == .segments ? 0 : Double(s.borderWidth)
         if ink == nil, border <= 0 { return .none }
         return .plain(ink, border: border, border > 0 ? palette.ink(s.borderColor, "separator") : .clear)
+    }
+
+    func inner(_ size: CGSize) -> CGRect {
+        CGRect(x: padding.leading, y: padding.top, width: max(0, size.width - padding.horizontal), height: max(0, size.height - padding.top - padding.bottom))
     }
 
     func moves(_ e: Element) -> Bool { posed || e.rightToLeft }

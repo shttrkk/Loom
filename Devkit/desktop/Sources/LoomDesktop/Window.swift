@@ -18,7 +18,7 @@ enum Desktop {
             #if LOOM_CAPTURE
             return loom_host_capture(shot, width, height, Float(options.scale), { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                                          { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) }, { index in
-                guard Int(index) < Desktop.steps.count else { return false }
+                guard Int(index) < Desktop.steps.count else { return Int(index) == Desktop.steps.count && Desktop.rest() }
                 perform(Desktop.steps[Int(index)])
                 return true
             })
@@ -92,6 +92,13 @@ func listen() {
 }
 
 #if LOOM_CAPTURE
+extension Desktop {
+    static func rest() -> Bool {
+        if case .wait? = steps.last { return false }
+        return screen?.rest() == true
+    }
+}
+
 func perform(_ step: Options.Step) {
     func press(_ x: Double, _ y: Double, _ secondary: Bool) {
         for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(x), Float(y), secondary, 1) }
