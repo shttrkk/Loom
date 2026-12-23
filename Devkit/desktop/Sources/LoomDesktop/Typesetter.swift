@@ -130,6 +130,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let images: Images
     let spoilers = Spoilers()
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
+    var grown: [(field: Element, keepsQuery: Bool, end: CGFloat)] = []
     private var blocks: [Key: TextBlock] = [:]
     private var frame = 0
     private var waiting: [ObjectIdentifier: Element] = [:]
@@ -303,6 +304,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             let standard = Double(max(1, titles.count)) * 68 + 6
             guard needed > standard || s.fit else { return nil }
             return CGSize(width: maxWidth.isFinite ? min(CGFloat(needed), maxWidth) : CGFloat(needed), height: height)
+        case .tokenField:
+            let width = maxWidth.isFinite ? maxWidth : 200
+            return CGSize(width: width, height: min(tokens(element, width: width).height, TokenList.tallest))
         case .textField where s.lineLimit != 1 && s.lineLimit != 0:
             let field = Field.block(element, self, width: (maxWidth.isFinite ? maxWidth : 200) - Field.inset(element) - 8)
             let height = Double(min(field.lines, max(1, s.lineLimit))) * field.height

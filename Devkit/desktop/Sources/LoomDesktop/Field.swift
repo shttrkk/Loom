@@ -24,10 +24,12 @@ final class Field {
     var editor: LoomFieldEditor {
         didSet {
             let old = oldValue.edit, new = editor.edit
-            if spot != nil, old.anchor != new.anchor || old.caret != new.caret || !old.text.utf16.elementsEqual(new.text.utf16) { spot = nil }
+            if spot != nil || token != nil, old.anchor != new.anchor || old.caret != new.caret || !old.text.utf16.elementsEqual(new.text.utf16) { (spot, token) = (nil, nil) }
         }
     }
     private(set) var spot: FieldSpot?
+    var token: Int?
+    var replaced = false
     private var synced: String
     var shift = 0.0
     var scroll = 0.0
@@ -65,8 +67,8 @@ final class Field {
         var shown = text ?? s.text
         if s.secure { shown = String(repeating: "•", count: shown.count) }
         let ink = shown.isEmpty ? type.palette.ink(s.tint, "secondary") : type.palette.ink(e.effectiveForeground, "text")
-        let label = shown.isEmpty ? s.placeholder : shown
-        return type.block(Typesetter.Key(spans: [Span(text: label.isEmpty ? "\u{200b}" : label, face: type.palette.face(e.effectiveFont), ink: ink)],
+        let label = shown.isEmpty ? TokenList.hint(e) : shown
+        return type.block(Typesetter.Key(spans: [Span(text: label.isEmpty ? "\u{200b}" : label, face: TokenList.face(e, type.palette), ink: ink)],
                                          width: multiline(e) ? Double(max(1, width)) : .infinity, limit: !multiline(e) ? 1 : shown.isEmpty ? s.lineLimit : 0, truncation: multiline(e) ? 0 : 3))
     }
 
@@ -78,6 +80,7 @@ final class Field {
     func place(_ spot: FieldSpot, extending: Bool = false) {
         edit.place(spot.offset, extending: extending)
         self.spot = edit.caret == spot.offset ? spot : nil
+        token = nil
     }
 
     var session: UInt32 { UInt32(truncatingIfNeeded: editor.sessionID) }
@@ -103,7 +106,10 @@ final class Field {
         synced = text
         let caret = LoomFieldCaret.location(after: text, replacing: edit.text, caret: edit.selection)
         let changed = editor.reset(text: synced).anyChange
-        if changed { edit.place(caret) }
+        if changed {
+            edit.place(caret)
+            replaced = true
+        }
         return changed
     }
 
@@ -111,6 +117,7 @@ final class Field {
         let text = element?.kind == .searchField ? Self.query(edit.text) : edit.text
         guard !matchesSyncedText(text) else { return nil }
         synced = text
+        replaced = false
         return synced
     }
 }
@@ -138,17 +145,17 @@ struct FieldLayout {
 
     init(_ e: Element, _ type: Typesetter, field: Field?, texts: FieldTexts) {
         let inset = Field.inset(e), multiline = Field.multiline(e), width = e.frame.width
-        let search = e.kind == .searchField, flips = search && e.rightToLeft
+        let search = e.kind == .searchField, token = e.kind == .tokenField, flips = (search || token) && e.rightToLeft
         func placed(_ rect: CGRect) -> CGRect { flips ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect }
         edit = field?.edit ?? LoomTextEdit(texts.text(e))
         let button = search && (field != nil || !edit.text.isEmpty) ? Field.clear(e) : nil
         let end = button?.minX ?? width - (Field.bare(e) ? 2 : 8)
         clear = button.map(placed)
-        area = placed(CGRect(x: inset, y: 0, width: max(0, end - inset), height: e.frame.height))
+        area = token ? type.tokens(e).area(e) : placed(CGRect(x: inset, y: 0, width: max(0, end - inset), height: e.frame.height))
         mirrored = flips
         block = Field.block(e, type, width: area.width, text: edit.text)
         overflow = multiline ? max(0, Double(block.size.height - area.height) + Field.margin * 2) : 0
-        top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.height - block.size.height) / 2
+        top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height) / 2
         spot = field?.spot
         left = Double(area.minX) + (flips ? max(0, Double(area.width - block.size.width) - 1) : 0) - (field?.shift ?? 0)
         align = multiline ? e.style.textAlign : .start
