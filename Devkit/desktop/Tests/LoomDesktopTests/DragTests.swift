@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class DragTests: XCTestCase {
@@ -117,6 +118,68 @@ final class DragTests: XCTestCase {
         screen.up(next, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, ["drag 0 false", "drag 0 true"])
         XCTAssertNotEqual(drag(screen, start, next), ["drag 0 false", "drag 0 true"])
+    }
+
+    func testADragAndAPressFollowTheKeyOfTheirRow() throws {
+        func items(_ keys: Range<Int>, _ version: Int) -> [String: Value] { ["items": .list(keys.map { .record(["id": .int($0), "version": .int(version)]) })] }
+        let press = CGPoint(x: 100, y: 20), next = CGPoint(x: 120, y: 20), end = CGPoint(x: 140, y: 20)
+        for (keys, version) in [(0..<200, 1), (100..<200, 0)] {
+            let screen = try open("""
+            state items = map(range(0, 200), i => ["id": i, "version": 0])
+            ScrollView { List(spacing: 0) { for item in items key item.id { VStack { Rect().frame(width: 200, height: 40)
+                .onPress { emit("press", item.id, item.version, pressed) }.onDrag { emit("drag", item.id, item.version, dx, ended) }.onMagnify { emit("pinch", item.id, item.version) } } } } }
+            """)
+            events = []
+            screen.down(press, button: 0, clicks: 1, modifiers: 0)
+            screen.move(next, held: true)
+            for state in [items(0..<0, 0), items(keys, 1)] {
+                screen.show(state)
+                screen.frame(size, scale: 1, time: 0)
+            }
+            screen.pinch(next, by: 0, .began)
+            screen.move(end, held: true)
+            screen.up(end, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(events, ["press 0 0 true", "drag 0 0 20 false", "pinch 0 \(version)", "drag 0 \(version) 40 false", "press 0 \(version) false", "drag 0 \(version) 40 true"])
+        }
+    }
+
+    func testAPressEndsOnItsRowWhenAnotherViewIsDragged() throws {
+        let screen = try open("""
+        state items = map(range(0, 200), i => ["id": i])
+        VStack { ScrollView { List(spacing: 0) { for item in items key item.id {
+            Rect().frame(width: 200, height: 40).onPress { emit("press", item.id, pressed) }
+        } } } }.onDrag { emit("drag", ended) }
+        """)
+        events = []
+        screen.down(CGPoint(x: 100, y: 20), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 120, y: 20), held: true)
+        screen.show(["items": .list((100..<200).map { .record(["id": .int($0)]) })])
+        screen.frame(size, scale: 1, time: 0)
+        screen.up(CGPoint(x: 120, y: 20), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["press 0 true", "drag false", "press 0 false", "drag true"])
+    }
+
+    func testADragEndsInItsFirstViewWhenTheWholeListIsGone() throws {
+        let screen = try open("""
+        state shown = true
+        state items = [["id": 0, "version": 0]]
+        VStack { if shown { List(spacing: 0) { for item in items key item.id {
+            Rect().frame(width: 200, height: 40).onDrag { emit("drag", item.version, ended) }
+        } } } }
+        """)
+        events = []
+        screen.down(CGPoint(x: 100, y: 20), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 120, y: 20), held: true)
+        let changed = Value.list([.record(["id": .int(0), "version": .int(1)])])
+        for items in [Value.list([]), changed] {
+            screen.show(["items": items])
+            screen.frame(size, scale: 1, time: 0)
+        }
+        screen.move(CGPoint(x: 130, y: 20), held: true)
+        screen.show(["shown": .bool(false)])
+        screen.frame(size, scale: 1, time: 0)
+        screen.up(CGPoint(x: 130, y: 20), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["drag 0 false", "drag 1 false", "drag 0 true"])
     }
 
     func testAnEmbeddedScreenTakesTheDrag() throws {

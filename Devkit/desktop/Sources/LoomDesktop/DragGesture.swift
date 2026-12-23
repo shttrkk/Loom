@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 struct DragGesture {
-    private(set) weak var element: Element?
+    private(set) var view: HeldView?
     private let start: CGPoint
     private let grab: CGPoint
     var active = false
@@ -11,14 +11,17 @@ struct DragGesture {
 
     private static let window = 0.08
 
-    init(_ element: Element?, at start: CGPoint, grab: CGPoint, time: Double) {
-        self.element = element
+    init(_ view: HeldView?, at start: CGPoint, grab: CGPoint, time: Double) {
+        self.view = view
         self.start = start
         self.grab = grab
         sample(start, at: time)
     }
 
+    var element: Element? { view?.element }
     var last: CGPoint? { samples.last?.point }
+
+    mutating func follow(in runtime: LoomRuntime) -> Element? { view?.follow(in: runtime) }
 
     mutating func sample(_ p: CGPoint, at time: Double) {
         samples.append((time, p))
