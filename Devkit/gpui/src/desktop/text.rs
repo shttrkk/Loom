@@ -38,6 +38,7 @@ struct Segment {
 struct Line {
     range: Range<usize>,
     width: f32,
+    right_to_left: bool,
     segments: Vec<Segment>,
 }
 
@@ -99,7 +100,7 @@ pub fn finite(v: f32) -> f32 {
 }
 
 fn right_to_left(text: &str) -> bool {
-    text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefc))
+    text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefc | 0x10800..=0x10fff | 0x1e800..=0x1efff))
 }
 
 struct Shaper<'a> {
@@ -133,6 +134,7 @@ impl Shaper<'_> {
     fn shape(&self, range: Range<usize>) -> Line {
         let mut segments = Vec::<Segment>::new();
         let mut x = 0.;
+        let mut rtl = false;
         let mut i = self.spans.partition_point(|s| s.range.end <= range.start);
         while i < self.spans.len() && self.spans[i].range.start < range.end {
             let first = &self.spans[i].style;
@@ -156,11 +158,12 @@ impl Shaper<'_> {
                 styles.push((end - start, self.spans[i].style.clone()));
                 i += 1;
             }
+            rtl |= right_to_left(&self.text[start..end]);
             let segment = self.segment(x, &self.text[start..end], start, styles);
             x += segment.width;
             segments.push(segment);
         }
-        Line { range, width: x, segments }
+        Line { range, width: x, right_to_left: rtl, segments }
     }
 
     fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
@@ -265,7 +268,9 @@ impl Shaper<'_> {
         line.width += dots.width;
         line.segments.push(dots);
         if right < range.end {
-            for mut segment in self.shape(right..range.end).segments {
+            let tail = self.shape(right..range.end);
+            line.right_to_left |= tail.right_to_left;
+            for mut segment in tail.segments {
                 segment.x += line.width;
                 line.segments.push(segment);
             }
@@ -786,6 +791,11 @@ pub fn loom_text_line_end(id: u32, line: u32) -> u32 {
 }
 
 #[ffi_export]
+pub fn loom_text_line_rtl(id: u32, line: u32) -> bool {
+    read_line(id, line, |l| l.right_to_left)
+}
+
+#[ffi_export]
 pub fn loom_text_x(id: u32, line: u32, byte: u32) -> f32 {
     read_line(id, line, |l| l.x(byte as usize))
 }
@@ -811,10 +821,10 @@ mod tests {
         Style { font, size: 13., color: rgba(255).into(), background: rgba(0).into(), underline: false, strike: false, kern, attachment: None }
     }
 
-    fn shown(block: &Block) -> Vec<(Range<usize>, f32, Vec<(usize, usize, f32, f32, Vec<(usize, f32)>)>)> {
+    fn shown(block: &Block) -> Vec<(Range<usize>, f32, bool, Vec<(usize, usize, f32, f32, Vec<(usize, f32)>)>)> {
         let styles = |s: &Segment| s.styles.iter().map(|(end, style)| (*end, style.font.weight.0)).collect();
         let segments = |l: &Line| l.segments.iter().map(|s| (s.start, s.len, s.x, s.width, styles(s))).collect();
-        block.lines.iter().map(|l| (l.range.clone(), l.width, segments(l))).collect()
+        block.lines.iter().map(|l| (l.range.clone(), l.width, l.right_to_left, segments(l))).collect()
     }
 
     #[test]

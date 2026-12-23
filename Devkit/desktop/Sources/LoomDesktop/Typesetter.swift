@@ -24,6 +24,7 @@ final class TextBlock {
     let truncated: Bool
     let baselines: [Double]
     let widths: [Double]
+    let rightToLeft: [Bool]
     let height: Double
     let ascent: Double
     let descent: Double
@@ -31,7 +32,8 @@ final class TextBlock {
     var stamp = 0
 
     fileprivate init(_ key: Typesetter.Key) {
-        let indent = min(key.indent, max(0, key.width - 1))
+        let room = key.width.isFinite ? max(0, key.width - 1) : .infinity
+        let indent = key.indent.isFinite ? max(0, min(key.indent, room)) : 0
         self.indent = indent
         loom_text_begin()
         for span in key.spans {
@@ -49,6 +51,7 @@ final class TextBlock {
         truncated = loom_text_truncated(id)
         let id = id, ascent = ascent, descent = descent
         widths = (0..<lines).map { Double(loom_text_line_width(id, UInt32($0))) }
+        rightToLeft = (0..<lines).map { loom_text_line_rtl(id, UInt32($0)) }
         let widest = max(indent + (widths.first ?? 0), widths.dropFirst().max() ?? 0).rounded(.up)
         if let line = key.lineHeight {
             height = line
@@ -76,10 +79,12 @@ final class TextBlock {
     func start(_ line: Int) -> Int { Int(loom_text_line_start(id, UInt32(line))) }
     func end(_ line: Int) -> Int { Int(loom_text_line_end(id, UInt32(line))) }
 
-    func lead(_ line: Int, width: Double, align: Align) -> Double {
+    func lead(_ line: Int, width: Double, align: Align, natural: Bool = false) -> Double {
         guard widths.indices.contains(line) else { return 0 }
         let start = line == 0 ? indent : 0
-        switch align {
+        guard width.isFinite else { return start }
+        let effective: Align = natural ? (rightToLeft[line] ? .end : .start) : align
+        switch effective {
         case .center: return start + max(0, ((width - start - widths[line]) / 2).rounded())
         case .end: return max(start, width - widths[line])
         default: return start
@@ -243,11 +248,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let content = content(e)
         guard !content.marks.isEmpty else { return [] }
         let s = e.style
-        let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
+        let width = max(0, e.frame.width - s.padding.horizontal), height = max(0, e.frame.height - s.padding.top - s.padding.bottom)
         let block = block(e, content: content, width: width)
         let point = CGPoint(x: local.x - s.padding.leading, y: local.y - s.padding.top - max(0, ((height - block.size.height) / 2).rounded()))
         return content.marks.filter { mark in
-            rects(block, mark) { CGPoint(x: block.lead($0, width: Double(width), align: s.textAlign), y: 0) }.contains { $0.insetBy(dx: 0, dy: -slop).contains(point) }
+            rects(block, mark) { CGPoint(x: block.lead($0, width: Double(width), align: s.textAlign, natural: s.naturalTextAlignment), y: 0) }.contains { $0.insetBy(dx: 0, dy: -slop).contains(point) }
         }
     }
 

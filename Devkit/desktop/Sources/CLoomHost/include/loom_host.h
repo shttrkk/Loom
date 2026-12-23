@@ -35,6 +35,7 @@ float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
 uint32_t loom_text_line_start(uint32_t id, uint32_t line);
 uint32_t loom_text_line_end(uint32_t id, uint32_t line);
+bool loom_text_line_rtl(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);

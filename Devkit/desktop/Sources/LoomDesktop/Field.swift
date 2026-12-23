@@ -127,6 +127,7 @@ struct FieldLayout {
     let left: Double
     let top: Double
     let align: Align
+    let natural: Bool
     let overflow: Double
     let clear: CGRect?
     private let spot: FieldSpot?
@@ -152,6 +153,7 @@ struct FieldLayout {
         spot = field?.spot
         left = Double(area.minX) + (flips ? max(0, Double(area.width - block.size.width) - 1) : 0) - (field?.shift ?? 0)
         align = multiline ? e.style.textAlign : .start
+        natural = multiline && e.style.naturalTextAlignment
         secure = e.style.secure
         wraps = multiline
         guard e.kind == .codeField else { return }
@@ -162,7 +164,7 @@ struct FieldLayout {
 
     private func byte(_ offset: Int) -> Int { secure ? edit.characters(before: offset) * 3 : edit.bytes(before: offset) }
 
-    private func lead(_ line: Int) -> Double { left + block.lead(line, width: Double(area.width), align: align) }
+    private func lead(_ line: Int) -> Double { left + block.lead(line, width: Double(area.width), align: align, natural: natural) }
 
     private func line(_ offset: Int, _ byte: Int) -> Int {
         if let spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }

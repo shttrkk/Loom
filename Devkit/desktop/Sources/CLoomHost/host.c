@@ -1,6 +1,7 @@
 #include "loom_host.h"
 
 #ifdef __ANDROID__
+bool loom_text_line_rtl(uint32_t id, uint32_t line) { return 0; }
 void loom_shadow(float x, float y, float w, float h, float radius, float dx, float dy, float blur, float spread, bool inset, uint32_t color) { }
 void loom_cursor(uint32_t kind) { }
 bool loom_glass_supported(void) { return 0; }

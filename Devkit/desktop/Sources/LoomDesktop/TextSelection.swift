@@ -52,29 +52,36 @@ extension Typesetter {
         let content: Content
         let block: TextBlock
         let align: Align
+        let natural: Bool
         let width: Double
         let origin: CGPoint
 
         var text: String { content.spans.map(\.text).joined() }
 
+        func lead(_ line: Int) -> Double { block.lead(line, width: width, align: align, natural: natural) }
+
         func covers(_ p: CGPoint) -> Bool {
             guard block.lines > 0, p.y >= origin.y, p.y <= origin.y + block.size.height else { return false }
-            let line = line(p), lead = Double(origin.x) + block.lead(line, width: width, align: align)
-            return Double(p.x) >= lead && Double(p.x) <= lead + block.widths[line]
+            let line = line(p), x = Double(origin.x) + lead(line)
+            return Double(p.x) >= x && Double(p.x) <= x + block.widths[line]
         }
 
-        private func line(_ p: CGPoint) -> Int { max(0, min(block.lines - 1, Int((Double(p.y - origin.y) / max(1, block.height)).rounded(.down)))) }
+        private func line(_ p: CGPoint) -> Int {
+            let ratio = (Double(p.y - origin.y) / max(1, block.height)).rounded(.down)
+            guard ratio.isFinite else { return ratio == .infinity ? block.lines - 1 : 0 }
+            return Int(max(0, min(Double(block.lines - 1), ratio)))
+        }
 
         func offset(_ p: CGPoint, under: Bool = false) -> Int {
             guard block.lines > 0 else { return 0 }
-            let line = line(p), x = Double(p.x - origin.x) - block.lead(line, width: width, align: align)
+            let line = line(p), x = Double(p.x - origin.x) - lead(line)
             let nearest = max(block.start(line), min(block.end(line), block.byte(line, x)))
             guard under, nearest > block.start(line), block.x(line, nearest) > x || nearest == block.end(line) else { return nearest }
             return nearest - 1
         }
 
         func rects(_ range: Range<Int>) -> [CGRect] {
-            block.rects(range.lowerBound, range.upperBound) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: align), y: Double(origin.y)) }
+            block.rects(range.lowerBound, range.upperBound) { CGPoint(x: Double(origin.x) + lead($0), y: Double(origin.y)) }
         }
     }
 
@@ -82,9 +89,9 @@ extension Typesetter {
 
     func placed(_ e: Element, content: Content) -> Placed {
         let s = e.style
-        let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
+        let width = max(0, e.frame.width - s.padding.horizontal), height = max(0, e.frame.height - s.padding.top - s.padding.bottom)
         let block = block(e, content: content, width: width)
-        return Placed(content: content, block: block, align: s.textAlign, width: Double(width),
+        return Placed(content: content, block: block, align: s.textAlign, natural: s.naturalTextAlignment, width: Double(width),
                       origin: CGPoint(x: s.padding.leading, y: s.padding.top + max(0, ((height - block.size.height) / 2).rounded())))
     }
 }

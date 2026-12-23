@@ -190,10 +190,10 @@ struct Canvas {
         loom_shadow(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(radius * k), Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
     }
 
-    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
+    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, natural: Bool = false, tint: Ink? = nil) {
         let scale = Float(t.magnitude), ink = (tint ?? .clear).packed
         for line in 0..<block.lines {
-            let p = t.apply(x + block.lead(line, width: width, align: align), y + block.baselines[line])
+            let p = t.apply(x + block.lead(line, width: width, align: align, natural: natural), y + block.baselines[line])
             loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), scale, Float(alpha), tint != nil, ink)
         }
     }
