@@ -1,4 +1,4 @@
-use super::{glass::Glass, media, text};
+use super::{glass::Glass, media, shader, text};
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
     FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, StrokeOptions, Window,
@@ -96,6 +96,7 @@ thread_local! {
 }
 
 pub fn begin(viewport: Bounds<Pixels>) {
+    shader::begin();
     STAGE.with_borrow_mut(|s| {
         s.items.clear();
         s.clips.clear();
