@@ -1,5 +1,7 @@
-import AppKit
+import Foundation
 import LoomCore
+@_exported import struct LoomCore.LoomColorFilter
+import LoomGeometry
 
 public enum LoomWallpaperMode: Equatable {
     case color(CGColor)
@@ -13,42 +15,6 @@ public enum LoomWallpaperMode: Equatable {
         case let (.pattern(i1, s1, c1, n1, r1), .pattern(i2, s2, c2, n2, r2)): return i1 === i2 && s1 == s2 && c1 == c2 && n1 == n2 && r1 == r2
         default: return false
         }
-    }
-}
-
-public struct LoomColorFilter: Hashable {
-    public let saturation: Double
-    public let tint: UInt32?
-
-    public init(saturation: Double = 1, tint: UInt32? = nil) {
-        self.saturation = saturation.isFinite ? max(0, min(1, saturation)) : 1
-        self.tint = tint.map { $0 & 0xffffff }
-    }
-
-    public var isIdentity: Bool { saturation >= 1 && tint == nil }
-
-    public var matrix: [[Double]] {
-        let luma: [Double] = [0.299, 0.587, 0.114]
-        var scale: [Double] = [1, 1, 1]
-        if let tint {
-            scale = [Double((tint >> 16) & 0xff) / 255, Double((tint >> 8) & 0xff) / 255, Double(tint & 0xff) / 255]
-        }
-        var rows: [[Double]] = []
-        for output in 0..<3 {
-            var row: [Double] = []
-            for input in 0..<3 {
-                let own: Double = output == input ? saturation : 0
-                row.append((own + (1 - saturation) * luma[input]) * scale[output])
-            }
-            rows.append(row)
-        }
-        return rows
-    }
-
-    public func apply(_ color: CGColor) -> CGColor {
-        guard !isIdentity, let c = LoomTheme.srgbComponents(color) else { return color }
-        let rgb = matrix.map { row in min(1, max(0, row[0] * c[0] + row[1] * c[1] + row[2] * c[2])) }
-        return CGColor.loomSRGB(red: CGFloat(rgb[0]), green: CGFloat(rgb[1]), blue: CGFloat(rgb[2]), alpha: CGFloat(c[3]))
     }
 }
 
@@ -112,7 +78,7 @@ public struct LoomFontFamily: Hashable {
             let base = LoomFont.systemFont(ofSize: size, weight: weight)
             if design == "monospaced" { return styled(.loomMonospaced(ofSize: size, weight: weight), italic: italic) }
             let face = styled(base.designed(design, size: size), italic: italic)
-            return italic && !face.native.fontDescriptor.symbolicTraits.contains(.italic) ? styled(base, italic: true) : face
+            return italic && !face.describesItalic ? styled(base, italic: true) : face
         })
     }
 
@@ -122,9 +88,7 @@ public struct LoomFontFamily: Hashable {
 
     public init(id: String, postScriptName: String, styles: [(LoomFontWeight, String)]) {
         self.init(id: id, font: { size, weight, italic in
-            let face = styles.last(where: { $0.0 <= weight })?.1 ?? "Regular"
-            let suffix = italic ? (face == "Regular" ? "" : face) + "Italic" : face
-            let name = suffix.isEmpty ? postScriptName : postScriptName + "-" + suffix
+            let name = LoomFontFaceName.postScript(postScriptName, styles: styles, weight: weight, italic: italic)
             return LoomFont.named(name, size: size) ?? Self.system.font(size, weight: weight, italic: italic)
         })
     }
@@ -200,7 +164,7 @@ public struct LoomTheme {
 
     public init(colors: [String: CGColor], fontSizes: [String: (CGFloat, String)]? = nil, isDark: Bool, images: ((String) -> CGImage?)? = nil) {
         self.colors = colors
-        self.fontSizes = fontSizes ?? LoomTheme.baseFonts
+        self.fontSizes = fontSizes ?? LoomBasePalette.fontSizes
         self.isDark = isDark
         self.images = images
         self.identity = LoomTheme.identity(colors, self.fontSizes, [:], isDark, nil, nil)
@@ -221,30 +185,10 @@ public struct LoomTheme {
     }
 
     static func identity(_ colors: [String: CGColor], _ fonts: [String: (CGFloat, String)], _ nativeFonts: [String: LoomFont], _ dark: Bool, _ filter: LoomColorFilter?, _ family: LoomFontFamily?) -> Int {
-        var colorHash = 0
-        for (k, c) in colors {
-            var h = Hasher()
-            h.combine(k)
-            h.combine(c.numberOfComponents)
-            if let comps = c.components { for v in comps { h.combine(v) } }
-            colorHash = colorHash &+ h.finalize()
+        LoomThemeIdentity.of(colors: colors, fontSizes: fonts, fonts: nativeFonts, isDark: dark, filter: filter, family: family) { color, hasher in
+            hasher.combine(color.numberOfComponents)
+            if let components = color.components { for value in components { hasher.combine(value) } }
         }
-        var fontHash = 0
-        for (k, f) in fonts {
-            var h = Hasher()
-            h.combine(k)
-            h.combine(f.0)
-            h.combine(f.1)
-            fontHash = fontHash &+ h.finalize()
-        }
-        var h = Hasher()
-        h.combine(colorHash)
-        h.combine(fontHash)
-        h.combine(nativeFonts)
-        h.combine(dark)
-        h.combine(filter)
-        h.combine(family)
-        return h.finalize()
     }
 
     public func samePalette(_ other: LoomTheme) -> Bool {
@@ -257,53 +201,18 @@ public struct LoomTheme {
     }
 
     public func sameFonts(_ other: LoomTheme) -> Bool {
-        nativeFonts == other.nativeFonts && fontFamily == other.fontFamily && fontSizes.count == other.fontSizes.count && fontSizes.allSatisfy { k, v in other.fontSizes[k].map { $0.0 == v.0 && $0.1 == v.1 } ?? false }
+        nativeFonts == other.nativeFonts && fontFamily == other.fontFamily && LoomThemeIdentity.sameFontSizes(fontSizes, other.fontSizes)
     }
 
     public static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-        CGColor.loomSRGB(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+        LoomRGBA(rgb: hex, Double(alpha)).cgColor
     }
 
-    static let baseFonts: [String: (CGFloat, String)] = [
-        "largeTitle": (26, "bold"), "title": (20, "semibold"), "title2": (17, "semibold"), "headline": (15, "semibold"),
-        "body": (13, "regular"), "callout": (12, "regular"), "subheadline": (12, "regular"), "caption": (11, "regular"), "footnote": (10, "regular"),
-    ]
+    public static let light = base(dark: false)
+    public static let dark = base(dark: true)
 
-    public static let light = LoomTheme(colors: [
-        "text": rgb(0x000000), "secondary": rgb(0x8e8e93), "muted": rgb(0x6e6e73), "accent": rgb(0x2481cc), "accentText": rgb(0xffffff),
-        "background": rgb(0xffffff), "groupedBackground": rgb(0xf4f4f5), "surface": rgb(0xf4f4f5), "card": rgb(0xffffff), "separator": rgb(0xe3e3e8),
-        "red": rgb(0xff3b30), "green": rgb(0x34c759), "orange": rgb(0xff9500), "blue": rgb(0x007aff), "yellow": rgb(0xffcc00),
-        "purple": rgb(0xaf52de), "pink": rgb(0xff2d55), "gray": rgb(0x8e8e93), "teal": rgb(0x30b0c7), "indigo": rgb(0x5856d6),
-        "white": rgb(0xffffff), "black": rgb(0x000000), "clear": rgb(0, 0), "track": rgb(0xe5e5ea), "overlay": rgb(0x000000, 0.4),
-    ].merging(systemColors(dark: false)) { $1 }, fontSizes: baseFonts, isDark: false)
-
-    public static let dark = LoomTheme(colors: [
-        "text": rgb(0xffffff), "secondary": rgb(0x8e8e93), "muted": rgb(0x98989d), "accent": rgb(0x3e88f7), "accentText": rgb(0xffffff),
-        "background": rgb(0x1c1c1e), "groupedBackground": rgb(0x1c1c1e), "surface": rgb(0x2c2c2e), "card": rgb(0x242426), "separator": rgb(0x3a3a3c),
-        "red": rgb(0xff453a), "green": rgb(0x30d158), "orange": rgb(0xff9f0a), "blue": rgb(0x0a84ff), "yellow": rgb(0xffd60a),
-        "purple": rgb(0xbf5af2), "pink": rgb(0xff375f), "gray": rgb(0x8e8e93), "teal": rgb(0x40c8e0), "indigo": rgb(0x5e5ce6),
-        "white": rgb(0xffffff), "black": rgb(0x000000), "clear": rgb(0, 0), "track": rgb(0x3a3a3c), "overlay": rgb(0x000000, 0.6),
-    ].merging(systemColors(dark: true)) { $1 }, fontSizes: baseFonts, isDark: true)
-
-    public static func systemColors(dark: Bool) -> [String: CGColor] {
-        let named: [String: NSColor] = ["systemBlue": .systemBlue, "systemTeal": .systemTeal, "systemOrange": .systemOrange, "systemYellow": .systemYellow]
-        var resolved: [String: CGColor] = [:]
-        func resolve() {
-            for (name, color) in named { resolved[name] = (color.usingColorSpace(.sRGB) ?? color).cgColor }
-        }
-        guard #available(macOS 10.14, *), let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else {
-            resolve()
-            return resolved
-        }
-        if #available(macOS 11.0, *) {
-            appearance.performAsCurrentDrawingAppearance(resolve)
-        } else {
-            let saved = NSAppearance.current
-            NSAppearance.current = appearance
-            resolve()
-            NSAppearance.current = saved
-        }
-        return resolved
+    private static func base(dark: Bool) -> LoomTheme {
+        LoomTheme(colors: LoomBasePalette.colors(dark: dark).mapValues(\.cgColor).merging(systemColors(dark: dark)) { $1 }, isDark: dark)
     }
 
     public func color(_ ref: ColorRef?, default d: String) -> CGColor {
@@ -317,141 +226,7 @@ public struct LoomTheme {
     }
 
     func resolve(_ ref: ColorRef) -> CGColor? {
-        switch ref {
-        case let .token(t): return colors[t] ?? shade(t)
-        case let .rgba(v):
-            let literal = LoomTheme.rgb(v >> 8, CGFloat(v & 0xff) / 255)
-            return colorFilter?.apply(literal) ?? literal
-        case let .themed(light, dark): return resolve(isDark ? dark : light)
-        case let .alpha(base, o):
-            guard let c = resolve(base) else { return nil }
-            return c.copy(alpha: c.alpha * CGFloat(o)) ?? c
-        case let .fixed(base, o):
-            guard let c = resolve(base) else { return nil }
-            return c.copy(alpha: CGFloat(o)) ?? c
-        case let .shade(base, k):
-            guard let c = resolve(base) else { return nil }
-            return LoomTheme.shaded(c, CGFloat(k))
-        case let .mix(a, b, t):
-            guard let x = resolve(a).flatMap(LoomTheme.srgbComponents), let y = resolve(b).flatMap(LoomTheme.srgbComponents) else { return nil }
-            let c = ColorRef.mixedComponents(x, y, t).map { CGFloat($0) }
-            return CGColor.loomSRGB(red: c[0], green: c[1], blue: c[2], alpha: c[3])
-        case let .mixColors(from, to, fraction):
-            guard let a = resolve(from), let b = resolve(to) else { return nil }
-            return LoomTheme.mixed(a, b, CGFloat(fraction))
-        case let .mixHSB(from, to, fraction):
-            guard let a = resolve(from).flatMap(LoomTheme.srgbComponents), let b = resolve(to).flatMap(LoomTheme.srgbComponents) else { return nil }
-            return LoomTheme.mixedHSB(a, b, fraction)
-        }
-    }
-
-    static func hsb(_ c: [Double]) -> [Double] {
-        let high = Swift.max(c[0], c[1], c[2]), low = Swift.min(c[0], c[1], c[2]), delta = high - low
-        guard delta > 0 else { return [0, 0, high] }
-        var hue: Double
-        if high == c[0] {
-            hue = (c[1] - c[2]) / delta
-        } else if high == c[1] {
-            hue = (c[2] - c[0]) / delta + 2
-        } else {
-            hue = (c[0] - c[1]) / delta + 4
-        }
-        hue /= 6
-        if hue < 0 { hue += 1 }
-        return [hue, delta / high, high]
-    }
-
-    static func rgb(hue: Double, saturation s: Double, brightness v: Double) -> [Double] {
-        let h = (hue - hue.rounded(.down)) * 6
-        let sector = Int(h) % 6, f = h - h.rounded(.down)
-        let p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f))
-        switch sector {
-        case 0: return [v, t, p]
-        case 1: return [q, v, p]
-        case 2: return [p, v, t]
-        case 3: return [p, q, v]
-        case 4: return [t, p, v]
-        default: return [v, p, q]
-        }
-    }
-
-    static func mixedHSB(_ from: [Double], _ to: [Double], _ fraction: Double) -> CGColor? {
-        let a = hsb(from), b = hsb(to)
-        var hue = b[0] - a[0]
-        if hue > 0.5 { hue -= 1 }
-        if hue < -0.5 { hue += 1 }
-        let mixedHue = (a[0] + hue * fraction + 1).truncatingRemainder(dividingBy: 1)
-        let c = rgb(hue: mixedHue, saturation: a[1] + (b[1] - a[1]) * fraction, brightness: a[2] + (b[2] - a[2]) * fraction)
-        let alpha = from[3] + (to[3] - from[3]) * fraction
-        guard let space = NSColorSpace.genericRGB.cgColorSpace else { return nil }
-        return CGColor(colorSpace: space, components: [CGFloat(c[0]), CGFloat(c[1]), CGFloat(c[2]), CGFloat(alpha)])
-    }
-
-    static func srgbComponents(_ c: CGColor) -> [Double]? {
-        guard let converted = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil),
-              let parts = converted.components, parts.count == 4 else { return nil }
-        return parts.map { Double($0) }
-    }
-
-    static func shaded(_ c: CGColor, _ amount: CGFloat) -> CGColor? {
-        let key = LoomTheme.ShadeKey(color: c, amount: amount)
-        if let cached = LoomTheme.shades[key] { return cached }
-        let made = LoomTheme.brightness(c, amount)
-        if LoomTheme.shades.count > 64 { LoomTheme.shades.removeAll() }
-        LoomTheme.shades[key] = made
-        return made
-    }
-
-    struct MixKey: Hashable {
-        let from: CGColor
-        let to: CGColor
-        let fraction: CGFloat
-    }
-
-    static var mixes: [MixKey: CGColor] = [:]
-
-    static func mixed(_ from: CGColor, _ to: CGColor, _ fraction: CGFloat) -> CGColor? {
-        let key = MixKey(from: from, to: to, fraction: fraction)
-        if let known = mixes[key] { return known }
-        guard let blendSpace = NSColorSpace.genericRGB.cgColorSpace, let outputSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let a = from.converted(to: blendSpace, intent: .defaultIntent, options: nil),
-              let b = to.converted(to: blendSpace, intent: .defaultIntent, options: nil),
-              let x = a.components, let y = b.components, x.count == 4, y.count == 4,
-              let blended = CGColor(colorSpace: blendSpace, components: (0..<4).map { x[$0] + (y[$0] - x[$0]) * fraction }),
-              let made = blended.converted(to: outputSpace, intent: .defaultIntent, options: nil) else { return nil }
-        if mixes.count > 64 { mixes.removeAll() }
-        mixes[key] = made
-        return made
-    }
-
-    func shade(_ token: String) -> CGColor? {
-        let amount: CGFloat
-        let base: Substring
-        if token.hasSuffix(".darker") {
-            amount = 0.85
-            base = token.dropLast(7)
-        } else if token.hasSuffix(".lighter") {
-            amount = 1.15
-            base = token.dropLast(8)
-        } else {
-            return nil
-        }
-        guard let c = colors[String(base)] else { return nil }
-        return LoomTheme.shaded(c, amount)
-    }
-
-    struct ShadeKey: Hashable {
-        let color: CGColor
-        let amount: CGFloat
-    }
-
-    static var shades: [ShadeKey: CGColor] = [:]
-
-    static func brightness(_ c: CGColor, _ amount: CGFloat) -> CGColor? {
-        guard let color = NSColor(cgColor: c)?.usingColorSpace(.deviceRGB) else { return nil }
-        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
-        color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        return NSColor(hue: hue, saturation: saturation, brightness: brightness * amount, alpha: alpha).cgColor
+        NativeColorResolver(colors: colors, isDark: isDark, filter: colorFilter).resolve(ref)
     }
 
     static func weight(_ name: String) -> LoomFontWeight {
@@ -482,30 +257,23 @@ public struct LoomTheme {
     }
 
     func nativeFont(_ spec: FontSpec) -> LoomFont? {
-        guard let style = spec.style, spec.digits != true, spec.monospaced != true, spec.designName == nil, spec.featureSet == 0 else { return nil }
-        let variant = spec.weight.flatMap { nativeFonts["\(style).\($0)"] }
-        if let variant, spec.size.map({ $0 == variant.pointSize }) ?? true { return variant }
-        guard let font = nativeFonts[style], spec.size.map({ $0 == font.pointSize }) ?? true else { return nil }
-        return font
+        spec.hostFont(in: nativeFonts) { $0.pointSize }
     }
 
     public func font(_ spec: FontSpec) -> LoomFont {
         if let nativeFont = nativeFont(spec) { return nativeFont }
-        let base = fontSizes[spec.style ?? "body"] ?? fontSizes["body"]!
-        let size = max(1, min(200, spec.size ?? base.0))
-        let weight = LoomTheme.weight(spec.weight ?? base.1)
+        let choice = LoomThemeFontChoice(spec, fontSizes: fontSizes)
+        let size = choice.size
+        let weight = LoomTheme.weight(choice.weight)
         let font: LoomFont
-        if spec.digits == true {
-            font = fontFamily?.digits(size, weight: weight) ?? LoomFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
-        } else if spec.monospaced == true {
-            font = LoomFont.monospacedSystemFont(ofSize: size, weight: weight)
-        } else if spec.designName == "app" {
-            font = LoomTextMetrics.hostFont(size: size, weight: weight) ?? LoomFont.systemFont(ofSize: size, weight: weight)
-        } else {
-            font = fontFamily?.font(size, weight: weight) ?? LoomFont.systemFont(ofSize: size, weight: weight)
+        switch choice.face {
+        case .digits: font = fontFamily?.digits(size, weight: weight) ?? LoomFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+        case .monospaced: font = LoomFont.monospacedSystemFont(ofSize: size, weight: weight)
+        case .host: font = LoomTextMetrics.hostFont(size: size, weight: weight) ?? LoomFont.systemFont(ofSize: size, weight: weight)
+        case .text: font = fontFamily?.font(size, weight: weight) ?? LoomFont.systemFont(ofSize: size, weight: weight)
         }
-        let designed = spec.designName.flatMap { $0 == "app" ? nil : font.designed($0, size: size) } ?? font
-        guard let features = spec.features else { return designed }
+        let designed = choice.design.map { font.designed($0, size: size) } ?? font
+        guard let features = choice.features else { return designed }
         return designed.featured(features, size: size)
     }
 }
@@ -611,8 +379,7 @@ public final class LoomThemeStyle {
 
         func matches(_ theme: LoomTheme) -> Bool {
             baseIdentity == theme.identity && isDark == theme.isDark && colorFilter == theme.colorFilter && fontFamily == theme.fontFamily && baseColors == theme.colors &&
-                baseNativeFonts == theme.nativeFonts && baseFontSizes.count == theme.fontSizes.count &&
-                baseFontSizes.allSatisfy { key, value in theme.fontSizes[key].map { $0.0 == value.0 && $0.1 == value.1 } ?? false }
+                baseNativeFonts == theme.nativeFonts && LoomThemeIdentity.sameFontSizes(baseFontSizes, theme.fontSizes)
         }
     }
 
