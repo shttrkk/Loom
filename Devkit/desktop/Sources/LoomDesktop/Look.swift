@@ -35,6 +35,7 @@ final class Look {
     private let rounded: Bool
     private var corners: (size: CGSize, radii: Radii)?
     private var text: Text?
+    var fade: Crossfade?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
@@ -63,7 +64,7 @@ final class Look {
     private static func surface(_ e: Element, _ palette: Palette) -> Surface {
         let s = e.style
         guard e.kind != .textField, e.kind != .searchField, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty, s.gradient == .null, s.backdrop == .null,
-              s.borderSides == .null, s.mask == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
+              s.borderSides == .null, s.mask == .null, s.shader == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
