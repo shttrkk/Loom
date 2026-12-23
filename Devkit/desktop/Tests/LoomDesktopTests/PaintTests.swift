@@ -66,6 +66,60 @@ final class PaintTests: XCTestCase {
         XCTAssertEqual(painted(try open(source, rightToLeft: true)), ["arrow at 120 80 width 40 alpha 1.0"])
     }
 
+    func testOnlyNamedScaleAnchorsMirrorTheHitArea() throws {
+        for rtl in [false, true] {
+            for (anchor, right) in [(".leading", rtl), ("x: 0, y: 0.5", false)] {
+                let screen = try open("""
+                ZStack {
+                    Rect().fill(.blue).frame(width: 80, height: 20)
+                        .anchor(\(anchor)).scale(x: 0.5).onTap { emit("hit") }
+                    Media("bar").padding(h: 10).frame(width: 80, height: 20)
+                        .anchor(\(anchor)).scale(x: 0.5)
+                }
+                """, rightToLeft: rtl)
+                var bar: CGRect?
+                screen.draw { _, canvas, rect in bar = canvas.t.bounds(rect); return true }
+                screen.frame(CGSize(width: 80, height: 20), scale: 1, time: 0)
+                XCTAssertEqual(bar, CGRect(x: right ? 40 : 10, y: 0, width: 30, height: 20))
+                XCTAssertEqual(screen.accessNodes().first?.frame, CGRect(x: right ? 40 : 0, y: 0, width: 40, height: 20))
+                XCTAssertEqual(click(screen, 5, 10), right ? [] : ["hit"])
+                XCTAssertEqual(click(screen, 55, 10), right ? ["hit"] : [])
+                XCTAssertEqual(click(screen, 75, 10), right ? ["hit"] : [])
+            }
+        }
+    }
+
+    func testRotationFollowsThePaddedCornerWhenDirectionChanges() throws {
+        let screen = try open("""
+        state ltr = false
+        ZStack {
+            Media("arrow").padding(leading: 10, top: 4).frame(width: 80, height: 20)
+                .anchor(.topLeading).rotation(90).onTap { emit("hit") }
+        }.layoutDirection(ltr ? .leftToRight : .rightToLeft)
+        """, rightToLeft: true)
+        XCTAssertEqual(painted(screen), ["arrow at 130 24 width 70 alpha 1.0"])
+        XCTAssertEqual(click(screen, 120, 40), ["hit"])
+        XCTAssertEqual(click(screen, 138, 40), [])
+        screen.show(["ltr": .bool(true)])
+        XCTAssertEqual(painted(screen, at: 1), ["arrow at 70 94 width 70 alpha 1.0"])
+        XCTAssertEqual(click(screen, 120, 40), [])
+        XCTAssertEqual(click(screen, 60, 150), ["hit"])
+        XCTAssertEqual(click(screen, 64, 150), ["hit"])
+    }
+
+    func testNumericAnchorsChangeInsideACenterScaledScrollView() throws {
+        let screen = try open("""
+        state x = 0.2
+        ScrollView {
+            Media("bar").frame(width: 200, height: 200).anchor(x: x, y: 1).scale(0.5)
+        }.anchor(.bottom).scale(0.5)
+        """)
+        for (index, sample) in [(0.2, 60), (-0.2, 40), (Double.nan, 75), (Double.infinity, 75), (Double.greatestFiniteMagnitude, 75)].enumerated() {
+            screen.show(["x": .double(sample.0)])
+            XCTAssertEqual(painted(screen, at: Double(index)), ["bar at \(sample.1) 100 width 50 alpha 1.0"])
+        }
+    }
+
     func testTheTopmostShownElementTakesTheClick() throws {
         let source = """
         state change = ""

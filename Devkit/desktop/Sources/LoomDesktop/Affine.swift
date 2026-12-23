@@ -63,6 +63,11 @@ struct Affine {
         return t
     }
 
+    func anchored(at point: CGPoint) -> Affine {
+        let x = point.x.native, y = point.y.native
+        return moved(-x, -y).then(.translation(x, y))
+    }
+
     func area(_ r: CGRect) -> Area {
         let r = Area(r)
         if b == 0, c == 0, a >= 0, d >= 0 { return Area(left: a * r.left + tx, top: d * r.top + ty, right: a * r.right + tx, bottom: d * r.bottom + ty) }

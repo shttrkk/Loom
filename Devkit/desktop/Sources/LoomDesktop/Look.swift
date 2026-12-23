@@ -29,7 +29,6 @@ final class Look {
     let clips: Bool
     let bounded: Bool
     let opacity: Double
-    let padding: Insets
     let surface: Surface
     private let posed: Bool
     private let rounded: Bool
@@ -47,7 +46,6 @@ final class Look {
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
         opacity = Double(s.opacity)
-        padding = s.padding
         surface = Self.surface(e, palette)
         posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0
         rounded = s.cornerRadius != 0 || s.corners != .null
@@ -63,7 +61,7 @@ final class Look {
     private static func surface(_ e: Element, _ palette: Palette) -> Surface {
         let s = e.style
         guard e.kind != .textField, e.kind != .searchField, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty, s.gradient == .null, s.backdrop == .null,
-              s.borderSides == .null, s.mask == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
+              s.borderSides == .null, s.mask == .null, s.shader == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
@@ -76,6 +74,24 @@ final class Look {
     }
 
     func moves(_ e: Element) -> Bool { posed || e.rightToLeft }
+
+    static func contentBounds(_ e: Element) -> CGRect {
+        let p = e.style.padding, size = e.frame.size
+        return CGRect(x: p.leading, y: p.top, width: max(0, size.width - p.horizontal), height: max(0, size.height - p.vertical))
+    }
+
+    static func anchor(_ e: Element) -> CGPoint {
+        let box: CGRect
+        switch e.kind {
+        case .divider, .image, .spinner, .svg, .media, .segments: box = contentBounds(e)
+        default: box = CGRect(origin: .zero, size: e.frame.size)
+        }
+        func coordinate(_ value: CGFloat) -> CGFloat {
+            abs(value) <= CGFloat(LoomRuntimeLimits.coordinate) ? value : 0.5
+        }
+        let anchor = e.style.transformAnchor
+        return CGPoint(x: box.minX + box.width * coordinate(anchor.x), y: box.minY + box.height * coordinate(anchor.y))
+    }
 
     func radii(_ e: Element, _ size: CGSize) -> Radii {
         if e.kind == .circle { return Radii(Double(min(size.width, size.height) / 2)) }

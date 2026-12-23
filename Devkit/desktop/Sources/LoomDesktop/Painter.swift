@@ -7,6 +7,7 @@ final class Painter {
     let type: Typesetter
     let images: Images
     var palette: Palette { type.palette }
+    var scale = 1.0
     var time = 0.0 {
         didSet {
             active = loom_host_active()
@@ -21,6 +22,7 @@ final class Painter {
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
+    var timeEntry: TimeEntry?
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -79,12 +81,10 @@ final class Painter {
 
     static func pose(_ e: Element) -> Affine {
         let s = e.style
-        let frame = Affine.translation(Double(e.frame.minX), Double(e.frame.minY))
+        let frame = Affine.translation(Double(e.frame.minX + s.offsetX), Double(e.frame.minY + s.offsetY))
         let sx = Double(s.scale * s.scaleX) * (s.flipsForRightToLeft ? -1 : 1), sy = Double(s.scale * s.scaleY)
-        guard sx != 1 || sy != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 else { return frame }
-        let anchor = s.transformAnchor
-        let x = Double(e.frame.width * anchor.x), y = Double(e.frame.height * anchor.y)
-        return Affine.translation(-x, -y).then(.rotation(Double(s.rotation) * .pi / 180)).then(.scale(sx, sy)).then(.translation(x + Double(s.offsetX), y + Double(s.offsetY))).then(frame)
+        guard sx != 1 || sy != 1 || s.rotation != 0 else { return frame }
+        return Affine.rotation(Double(s.rotation) * .pi / 180).then(.scale(sx, sy)).anchored(at: Look.anchor(e)).then(frame)
     }
 
     static func children(_ e: Element) -> [Element] {
@@ -189,13 +189,14 @@ final class Painter {
             }
         }
         #endif
-        let ink = gradient == nil ? fillInk(e) : nil
+        let ink = gradient == nil && ShaderFill(s.shader) == nil ? fillInk(e) : nil
         if s.backdrop != .null { surface(s.backdrop, c, bounds, radii) }
         if let ink, let mask = s.mask.fields, let name = mask["image"]?.asString, let id = images.picture(name) {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
             return
         }
+        if e.kind == .rect, shaderFill(e, c, bounds) { again(1.0 / 60) }
         let sides = s.borderSides.fields
         let border = sides == nil && e.kind != .segments ? Double(s.borderWidth) : 0
         c.fill(bounds, radii, ink, gradient: gradient, border: border, borderInk: border > 0 ? palette.ink(s.borderColor, "separator") : .clear)
@@ -291,8 +292,7 @@ final class Painter {
     }
 
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ visible: Area) {
-        let s = e.style, padding = look.padding
-        let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
+        let s = e.style, inner = Look.contentBounds(e)
         switch e.kind {
         case .text: text(e, look, c, inner)
         case .image: image(e, s.image, c, inner, s.clip ? radii : Radii())
@@ -302,7 +302,8 @@ final class Painter {
         case .divider: divider(e, c, inner)
         case .toggle: toggle(e, c, bounds)
         case .segments: segments(e, c, bounds)
-        case .slider, .stepSlider: slider(e, c, inner)
+        case .slider: slider(e, c, inner)
+        case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
         case .spinner, .infiniteProgress: spinner(e, c, inner)
         case .radialProgress: radial(e, c, bounds)
@@ -316,7 +317,8 @@ final class Painter {
         case .chartPreview: chartPreview(e, c, bounds)
         case .chartLegend: chartLegend(e, c, bounds)
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
-        case .timePicker, .glassWave, .scene3D, .particles:
+        case .timePicker: timePicker(e, c)
+        case .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
@@ -351,7 +353,7 @@ final class Painter {
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
 
-    private func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+    func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let s = e.style
         var name = name, tint = palette.ink(s.tint)
         if s.hasStateContent {
@@ -549,7 +551,6 @@ final class Painter {
 
     private static func fraction(_ e: Element) -> CGFloat {
         let s = e.style
-        if e.kind == .stepSlider { return s.stepCount > 1 ? CGFloat(s.value) / CGFloat(s.stepCount - 1) : 0 }
         let low = s.minValue, high = s.maxValue
         guard high > low else { return CGFloat(max(0, min(1, s.progress ?? s.value))) }
         return CGFloat(max(0, min(1, ((s.progress ?? s.value) - low) / (high - low))))
