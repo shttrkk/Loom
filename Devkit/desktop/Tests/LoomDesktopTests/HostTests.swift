@@ -856,6 +856,56 @@ final class HostTests: XCTestCase {
         XCTAssertFalse(events.joined().contains("secret"))
     }
 
+    func testAnOverlaySwallowsScrollOnlyWhereItIsOnTop() throws {
+        let screen = try open("""
+        state covered = false
+        state waiting = false
+        ZStack {
+            ScrollView { Rect().frame(height: 600).fillWidth() }.fillWidth().fillHeight()
+            Rect().fill(.red).frame(width: 60, height: 60).swallowsScroll().busy(waiting)
+            Rect().fill(.blue).frame(width: 60, height: 60).hitThrough().hidden(!covered)
+        }.fillWidth().fillHeight()
+        """)
+        func scroll(at p: CGPoint, precise: Bool) -> CGFloat? {
+            screen.scroll(p, dx: 0, dy: -20, precise: precise)
+            return screen.hit(p, { $0.kind == .scroll })?.element.scrollOffset.y
+        }
+        let center = CGPoint(x: 100, y: 50)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(scroll(at: center, precise: false), 0)
+        XCTAssertEqual(scroll(at: point, precise: true), 20)
+        XCTAssertEqual(scroll(at: center, precise: true), 20)
+        screen.show(["covered": .bool(true)])
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(scroll(at: center, precise: false), 40)
+        screen.show(["covered": .bool(false), "waiting": .bool(true)])
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(scroll(at: center, precise: false), 60)
+    }
+
+    func testSwallowsScrollChecksAncestorsBeforeForwardingToAnEmbeddedScreen() throws {
+        let window = try open("""
+        state blocking = true
+        ZStack { Media("screen:child").fillWidth().fillHeight() }.swallowsScroll(blocking)
+        """)
+        let child = try open("""
+        ZStack { Rect().fill(.red).frame(width: 60, height: 60).swallowsScroll() }
+            .fillWidth().fillHeight().onScroll { emit("wheel") }
+        """)
+        var wheels = 0
+        child.emitted = { _, _ in wheels += 1; return true }
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(window.scroll(point, dx: -20, dy: 0, precise: true))
+        XCTAssertEqual(wheels, 0)
+        window.show(["blocking": .bool(false)])
+        window.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(window.scroll(CGPoint(x: 100, y: 50), dx: -20, dy: 0, precise: true))
+        XCTAssertEqual(wheels, 0)
+        XCTAssertTrue(window.scroll(point, dx: -20, dy: 0, precise: true))
+        XCTAssertEqual(wheels, 1)
+    }
+
     func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {
         let screen = try open("""
         state showKnob = true
