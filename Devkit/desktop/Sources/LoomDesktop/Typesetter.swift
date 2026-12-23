@@ -42,7 +42,7 @@ final class TextBlock {
                                span.ink.packed, span.background.packed, Float(span.kern))
             }
         }
-        id = loom_text_end(Float(key.width), UInt32(max(0, key.limit)), key.truncation, Float(indent))
+        id = loom_text_end(Float(key.width), UInt32(max(0, key.limit)), key.truncation == 3 ? 0 : min(3, key.truncation), Float(indent))
         ascent = Double(loom_text_ascent(id))
         descent = Double(loom_text_descent(id))
         lines = Int(loom_text_lines(id))
@@ -154,10 +154,27 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             known.stamp = frame
             return known
         }
-        let made = TextBlock(key)
+        let made = key.truncation == 3 && key.limit <= 0 && key.width.isFinite ? balanced(key) : TextBlock(key)
         made.stamp = frame
         blocks[key] = made
         return made
+    }
+
+    private func balanced(_ key: Key) -> TextBlock {
+        var block = TextBlock(key), low = 1.0, high = key.width.rounded(.down), narrower = key
+        narrower.truncation = 4
+        narrower.limit = block.lines + 1
+        while block.lines > 1, high - low > 1 {
+            narrower.width = ((low + high) / 2).rounded(.down)
+            let tried = TextBlock(narrower)
+            if tried.lines == narrower.limit {
+                low = narrower.width
+            } else {
+                high = narrower.width
+                block = tried
+            }
+        }
+        return block
     }
 
     func keep(_ block: TextBlock) { block.stamp = frame }
@@ -193,7 +210,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         guard !rich.string.isEmpty else { return (.zero, 0) }
         let spans = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1).spans
         let made = block(Key(spans: spans, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
-                             truncation: UInt32(min(3, s.truncation)), indent: 0, lineHeight: nil))
+                             truncation: UInt32(s.truncation), indent: 0, lineHeight: nil))
         return (made.size, made.lines)
     }
 
@@ -234,8 +251,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {
         let s = e.style
-        let truncation = UInt32(min(3, s.truncation))
-        return block(Key(spans: content.spans, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: truncation,
+        return block(Key(spans: content.spans, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: UInt32(s.truncation),
                          indent: Double(s.firstLineIndent), lineHeight: content.lineHeight))
     }
 
