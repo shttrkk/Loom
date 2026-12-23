@@ -490,24 +490,26 @@ impl Block {
             let kern = s.styles[0].1.kern;
             let mut painted = 0;
             for run in &layout.runs {
-                for glyph in run.glyphs.iter() {
-                    let style = s.style(glyph.index);
-                    let gx = s.x + f32::from(glyph.position.x) + kern * painted as f32;
-                    let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
-                    let side = px(style.size * scale);
-                    let color = ink.unwrap_or(style.color).opacity(opacity);
-                    let result = if !glyph.is_emoji {
-                        window.paint_glyph(origin, run.font_id, glyph.id, side, color)
-                    } else if color.a > 0. {
-                        window.paint_emoji(origin, run.font_id, glyph.id, side)
-                    } else {
-                        Ok(())
-                    };
-                    if let Err(e) = result {
-                        eprintln!("Loom text: {e}");
+                window.paint_layer(|window| {
+                    for glyph in run.glyphs.iter() {
+                        let style = s.style(glyph.index);
+                        let gx = s.x + f32::from(glyph.position.x) + kern * painted as f32;
+                        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
+                        let side = px(style.size * scale);
+                        let color = ink.unwrap_or(style.color).opacity(opacity);
+                        let result = if !glyph.is_emoji {
+                            window.paint_glyph(origin, run.font_id, glyph.id, side, color)
+                        } else if color.a > 0. {
+                            window.paint_emoji(origin, run.font_id, glyph.id, side)
+                        } else {
+                            Ok(())
+                        };
+                        if let Err(e) = result {
+                            eprintln!("Loom text: {e}");
+                        }
+                        painted += 1;
                     }
-                    painted += 1;
-                }
+                });
             }
         }
     }
@@ -798,7 +800,7 @@ pub fn loom_text_byte(id: u32, line: u32, x: f32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestDispatcher};
+    use gpui::{Styled, TestAppContext, TestDispatcher, canvas};
 
     fn system() -> Rc<WindowTextSystem> {
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
@@ -929,6 +931,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn overlapping_glyphs_of_a_run_share_one_draw_order() {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let cx = cx.add_empty_window();
+        let system = cx.update(|window, _| window.text_system().clone());
+        let text = "overlapping";
+        let spans = [Span { range: 0..text.len(), style: style(400., -6.) }];
+        let block = Shaper { system: &system, text, spans: &spans }.block(f32::MAX, 1, 0, 0., None);
+        cx.draw(point(px(0.), px(0.)), size(px(300.), px(60.)), |_, _| {
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    block.paint(0, 20., 40., 1., 1., None, window);
+                    window.paint_quad(fill(bounds, rgba(255)));
+                },
+            )
+            .size_full()
+        });
+        let above = cx.update(|window, _| window.painted_quads());
+        assert_eq!(above.iter().map(|quad| quad.order).collect::<Vec<_>>(), [2]);
     }
 }
 
