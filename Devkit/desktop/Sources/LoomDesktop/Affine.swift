@@ -71,4 +71,14 @@ struct Affine {
     }
 
     func bounds(_ r: CGRect) -> CGRect { area(r).rect }
+
+    func bounds(_ r: CGRect, _ radii: Radii) -> CGRect {
+        let left = Double(r.minX), top = Double(r.minY), right = Double(r.maxX), bottom = Double(r.maxY)
+        let corners = [(left + radii.tl, top + radii.tl, radii.tl), (right - radii.tr, top + radii.tr, radii.tr),
+                       (right - radii.br, bottom - radii.br, radii.br), (left + radii.bl, bottom - radii.bl, radii.bl)]
+        return corners.reduce(CGRect.null) { area, corner in
+            let center = apply(corner.0, corner.1), width = corner.2 * hypot(a, c), height = corner.2 * hypot(b, d)
+            return area.union(CGRect(x: center.x - width, y: center.y - height, width: 2 * width, height: 2 * height))
+        }
+    }
 }

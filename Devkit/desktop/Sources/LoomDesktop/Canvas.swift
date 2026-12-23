@@ -119,6 +119,18 @@ struct Canvas {
         for stop in g.stops { loom_gradient_stop(Float(stop.at), stop.ink.faded(alpha).packed) }
     }
 
+    func turned(_ g: Gradient, _ rect: CGRect, _ radii: Radii) -> Gradient {
+        guard let back = t.inverse else { return g }
+        let angle = (g.angle - 90) * .pi / 180, ux = cos(angle), uy = sin(angle)
+        let dx = ux * back.a + uy * back.b, dy = ux * back.c + uy * back.d, steepness = hypot(dx, dy)
+        let span = (abs(ux) * Double(rect.width) + abs(uy) * Double(rect.height)) / steepness
+        let area = t.bounds(rect, radii), middle = t.apply(Double(rect.midX), Double(rect.midY))
+        let reach = (abs(dx) * Double(area.width) + abs(dy) * Double(area.height)) / steepness
+        guard span.isFinite, reach.isFinite, reach > 0 else { return g }
+        let shift = ((middle.x - Double(area.midX)) * dx + (middle.y - Double(area.midY)) * dy) / steepness
+        return Gradient(stops: g.stops.map { (0.5 + (($0.at - 0.5) * span + shift) / reach, $0.ink) }, angle: atan2(dy, dx) * 180 / .pi + 90)
+    }
+
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
 
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear) {
@@ -132,7 +144,7 @@ struct Canvas {
         guard t.isStraight else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
-                if let g { gradient(g) }
+                if let g { gradient(turned(g, rect, radii)) }
                 loom_path_fill(ink.packed, false)
             }
             if border > 0 {
@@ -143,7 +155,7 @@ struct Canvas {
         }
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return }
-        if let g { gradient(g) }
+        if let g { gradient(t.a == t.d ? g : turned(g, rect, radii)) }
         loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed,
                   Float(border * t.magnitude), borderInk.faded(alpha).packed)
     }
