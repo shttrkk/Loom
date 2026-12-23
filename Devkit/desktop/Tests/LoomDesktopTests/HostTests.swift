@@ -856,6 +856,78 @@ final class HostTests: XCTestCase {
         XCTAssertFalse(events.joined().contains("secret"))
     }
 
+    func testOnScrollConsumesTheWheelUntilTheHandlerIsRemovedOrInactive() throws {
+        let screen = try open("""
+        state mode = "active"
+        ZStack {
+            ScrollView { Rect().frame(width: 200, height: 600) }.frame(width: 200, height: 100)
+            if mode != "removed" {
+                Rect().frame(width: 200, height: 100).onScroll { emit("wheel", phase) }
+                    .disabled(mode == "disabled").busy(mode == "busy").hidden(mode == "hidden")
+            }
+        }
+        """)
+        var events: [[Value]] = []
+        screen.emitted = { events.append([.string($0)] + $1); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.scroll(point, dx: 0, dy: -40, precise: false)
+        XCTAssertEqual(events, [[.string("wheel"), .string("")]])
+        XCTAssertEqual(screen.hit(point, { $0.kind == .scroll })?.element.scrollOffset.y, 0)
+        for (i, mode) in ["removed", "disabled", "busy", "hidden"].enumerated() {
+            screen.show(["mode": .string(mode)])
+            screen.frame(size, scale: 1, time: Double(i + 1))
+            screen.scroll(point, dx: 0, dy: -40, precise: false)
+            XCTAssertEqual(events, [[.string("wheel"), .string("")]], mode)
+            XCTAssertEqual(screen.hit(point, { $0.kind == .scroll })?.element.scrollOffset.y, CGFloat(40 * (i + 1)), mode)
+        }
+    }
+
+    func testAWheelHandlerYieldsOnlyToScrollingControlsAboveIt() throws {
+        let screen = try open("""
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 200, height: 100).onScroll { emit("wheel", dx, dy) }.yieldsToControls()
+            ScrollView { Rect().frame(width: 100, height: 600) }.frame(width: 100, height: 100)
+            Rect().frame(width: 100, height: 100).margin(leading: 100).onTap { }
+        }
+        """)
+        var events: [[String]] = []
+        screen.emitted = { events.append([$0] + $1.map(\.text)); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.scroll(point, dx: 0, dy: -40, precise: false)
+        XCTAssertEqual(screen.hit(point, { $0.kind == .scroll })?.element.scrollOffset.y, 40)
+        XCTAssertEqual(events, [])
+        let overTap = CGPoint(x: 150, y: 50)
+        screen.scroll(overTap, dx: .nan, dy: -40, precise: false)
+        screen.scroll(overTap, dx: .greatestFiniteMagnitude, dy: .infinity, precise: false)
+        XCTAssertEqual(events, [["wheel", "0", "-40"], ["wheel", String(Double.greatestFiniteMagnitude), "0"]])
+    }
+
+    func testAnEmbeddedScrollViewAndTheHandlerAboveItTakeSeparateEvents() throws {
+        let window = try open("""
+        ZStack(alignment: .topLeading) {
+            Media("screen:child").frame(width: 200, height: 100)
+            Rect().frame(width: 80, height: 100).onScroll { emit("cover", phase) }
+        }.onScroll { emit("parent", phase) }
+        """)
+        let child = try open("""
+        ScrollView { Rect().frame(width: 200, height: 600) }.frame(width: 200, height: 100)
+            .onScroll { emit("child", phase, precise, x, dx, dy) }
+        """, rightToLeft: true)
+        var events: [[String]] = []
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.emitted = { events.append([$0] + $1.map(\.text)); return true }
+        child.emitted = window.emitted
+        window.frame(size, scale: 1, time: 0)
+        let uncovered = CGPoint(x: 150, y: 50)
+        window.scroll(point, dx: 0, dy: -40, precise: false)
+        window.scroll(uncovered, dx: 2, dy: -40, precise: false)
+        window.scroll(uncovered, dx: 3, dy: -20, precise: true)
+        XCTAssertEqual(events, [
+            ["cover", ""], ["child", "", "false", "50", "-2", "-40"], ["child", "changed", "true", "50", "-3", "-20"],
+        ])
+        XCTAssertEqual(child.hit(uncovered, { $0.kind == .scroll })?.element.scrollOffset.y, 0)
+    }
+
     func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {
         let screen = try open("""
         state showKnob = true
