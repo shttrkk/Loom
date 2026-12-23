@@ -63,7 +63,7 @@ extension Typesetter {
             return Double(p.x) >= lead && Double(p.x) <= lead + block.widths[line]
         }
 
-        private func line(_ p: CGPoint) -> Int { max(0, min(block.lines - 1, Int((Double(p.y - origin.y) / max(1, block.height)).rounded(.down)))) }
+        private func line(_ p: CGPoint) -> Int { block.line(at: Double(p.y - origin.y)) }
 
         func offset(_ p: CGPoint, under: Bool = false) -> Int {
             guard block.lines > 0 else { return 0 }

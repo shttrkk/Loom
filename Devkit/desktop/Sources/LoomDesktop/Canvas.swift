@@ -194,7 +194,8 @@ struct Canvas {
         let scale = Float(t.magnitude), ink = (tint ?? .clear).packed
         for line in 0..<block.lines {
             let p = t.apply(x + block.lead(line, width: width, align: align), y + block.baselines[line])
-            loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), scale, Float(alpha), tint != nil, ink)
+            let row = block.row(line)
+            loom_text_paint(row.id, row.line, Float(p.x), Float(p.y), scale, Float(alpha), tint != nil, ink)
         }
     }
 
