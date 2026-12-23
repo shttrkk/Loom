@@ -44,6 +44,7 @@ package final class LoomAppearanceTracker {
         generation = runtime.hierarchyGeneration
         alternativeSwitches = switches
         let nodes = runtime.document.nodes
+        runtime.reportsRowAppearance = { [weak self] list in self?.listHasHandlers(list, nodes: nodes) == true }
         var appeared: [(Element, Int32)] = []
         var disappeared: [(Element, Int32)] = []
         var live = Set<ObjectIdentifier>()
@@ -92,6 +93,7 @@ package final class LoomAppearanceTracker {
         views = seen
         for (e, action) in disappeared { runtime.perform(action: action, on: e) }
         for (e, action) in appeared { runtime.perform(action: action, on: e) }
+        runtime.recycleReportedLazyRows()
         return !appeared.isEmpty || !disappeared.isEmpty
     }
 }

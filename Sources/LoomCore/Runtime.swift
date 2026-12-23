@@ -1652,6 +1652,8 @@ public final class LoomRuntime {
     private var parkedLazyRows: [ObjectIdentifier: [Element]] = [:]
     private var parkedLazyRowWindows: [ObjectIdentifier: Int] = [:]
     private let parkedLazyRowFloor = 16
+    private var unreportedLazyRows: [(list: Element, row: Element)] = []
+    package var reportsRowAppearance: ((_ list: Element) -> Bool)?
     private var storedLazyListGeneration = 0
     public var lazyListGeneration: Int { storedLazyListGeneration }
 
@@ -1904,6 +1906,22 @@ public final class LoomRuntime {
     private func parkLazyRow(_ row: Element, list: Element) {
         remove(row)
         dropGeometryTargets(in: row)
+        if reportsRowAppearance?(list) == true {
+            unreportedLazyRows.append((list, row))
+        } else {
+            poolLazyRow(row, list: list)
+        }
+    }
+
+    package func recycleReportedLazyRows() {
+        guard !unreportedLazyRows.isEmpty else { return }
+        var reported: [(list: Element, row: Element)] = []
+        swap(&reported, &unreportedLazyRows)
+        let live = Set(lazyForEaches.map { ObjectIdentifier($0) })
+        for (list, row) in reported where live.contains(ObjectIdentifier(list)) { poolLazyRow(row, list: list) }
+    }
+
+    private func poolLazyRow(_ row: Element, list: Element) {
         let id = ObjectIdentifier(list)
         var pool = parkedLazyRows.removeValue(forKey: id) ?? []
         pool.append(row)

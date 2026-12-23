@@ -67,4 +67,29 @@ final class AppearanceTests: XCTestCase {
         screen.frame(size, scale: 1, time: 2)
         XCTAssertEqual(events, ["out1", "in3"])
     }
+
+    func testRowsScrolledFarAwayReportTheirOwnItems() throws {
+        let screen = try open("""
+        ScrollView {
+            List { for it in range(0, 100) key it { Text("Row").frame(height: 60).onAppear { emit("in", it) }.onDisappear { emit("out", it) } } }
+        }.frame(width: 200, height: 200)
+        """)
+        var visible = Set<String>()
+        screen.emitted = { name, args in
+            let item = args.map(\.text).joined()
+            if name == "in" { XCTAssertTrue(visible.insert(item).inserted) } else { XCTAssertNotNil(visible.remove(item)) }
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        let first = visible
+        XCTAssertTrue(first.contains("0"))
+        screen.key("end", modifiers: 0)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(visible.contains("99"))
+        XCTAssertTrue(visible.isDisjoint(with: first))
+        screen.key("home", modifiers: 0)
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertTrue(visible.isSuperset(of: first))
+        XCTAssertFalse(visible.contains("99"))
+    }
 }
