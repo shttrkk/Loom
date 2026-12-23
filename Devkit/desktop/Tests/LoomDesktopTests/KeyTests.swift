@@ -92,6 +92,49 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(try press("left"), ["got left"])
     }
 
+    func testShiftAndAltEnterAddLinesAndEnterSubmitsOnce() throws {
+        let screen = try open("""
+        VStack { TextField("Draft").id("draft").lineLimit(4).onTap { emit("send") } }
+        """)
+        var hostKeys: [String] = []
+        screen.pressed = { _, name, _ in
+            hostKeys.append(name)
+            return false
+        }
+        XCTAssertTrue(screen.focus(on: "draft"))
+        XCTAssertEqual(try press("enter", modifiers: 1), [])
+        XCTAssertEqual(screen.text("draft"), "\n")
+        screen.type("two")
+        XCTAssertEqual(try press("enter", modifiers: 4), [])
+        XCTAssertEqual(screen.text("draft"), "\ntwo\n")
+        XCTAssertEqual(hostKeys, [])
+        XCTAssertEqual(try press("enter"), ["send"])
+        XCTAssertEqual(hostKeys, ["enter"])
+        XCTAssertEqual(screen.text("draft"), "\ntwo\n")
+    }
+
+    func testModifiedEnterRespectsTheCharacterLimitAndReplacesTheSelection() throws {
+        let screen = try open("""
+        state draft = "abc"
+        state busy = false
+        VStack {
+            TextField("Draft", text: $draft).id("draft").lineLimit(2).limit(3).busy(busy)
+                .onChange { emit("edit", newValue) }.onTap { emit("send", draft) }
+        }
+        """)
+        XCTAssertTrue(screen.focus(on: "draft"))
+        XCTAssertEqual(try press("enter", modifiers: 1), [])
+        XCTAssertEqual(try press("left", modifiers: 1), [])
+        screen.show(["busy": .bool(true)])
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(try press("enter", modifiers: 4), [])
+        XCTAssertEqual(try press("enter", modifiers: 1), [])
+        screen.show(["busy": .bool(false)])
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(try press("enter", modifiers: 4), ["edit ab\n"])
+        XCTAssertEqual(try press("enter"), ["send ab\n"])
+    }
+
     func testAnEmbeddedScreenGetsKeysBeforeTheOneAroundIt() throws {
         let child = try openWithPass("""
         on key(name) { if name == "left" { emit("child", name) } else { ui.pass() } }
