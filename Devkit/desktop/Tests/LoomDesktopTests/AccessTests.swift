@@ -178,6 +178,64 @@ final class AccessTests: XCTestCase {
         XCTAssertTrue(CGRect(origin: .zero, size: size).contains(node.frame))
     }
 
+    func testRevealKeepsTheViewInsideTheContentInsets() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) { for i in range(20) { Text("Row \\(i)").frame(width: 80, height: i == 15 ? 120 : 40) } } }.contentInsets(top: 60, bottom: 50).fillWidth().fillHeight()
+        """)
+        func frame(_ label: String) throws -> CGRect { try XCTUnwrap(screen.accessNodes().first { $0.label == label }).frame }
+        try perform(screen, "Row 10", .reveal)
+        XCTAssertEqual(try frame("Row 10").maxY, 150)
+        try perform(screen, "Row 9", .reveal)
+        XCTAssertEqual(try frame("Row 10").maxY, 150)
+        try perform(screen, "Row 3", .reveal)
+        XCTAssertEqual(try frame("Row 3").minY, 60)
+        try perform(screen, "Row 15", .reveal)
+        XCTAssertEqual(try frame("Row 15").minY, 60)
+        try perform(screen, "Row 0", .reveal)
+        XCTAssertEqual(try frame("Row 0").minY, 60)
+        try perform(screen, "Row 19", .reveal)
+        XCTAssertEqual(try frame("Row 19").maxY, 150)
+    }
+
+    func testTabKeepsTheFieldInsideTheContentInsets() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) { TextField("First").frame(height: 40); Rect().frame(width: 10, height: 300); TextField("Last").frame(height: 40); Rect().frame(width: 10, height: 300) } }.contentInsets(bottom: 50).fillWidth().fillHeight()
+        """)
+        for _ in 0..<2 {
+            screen.key("tab", modifiers: 0)
+            screen.frame(size, scale: 1, time: 0)
+        }
+        let field = try XCTUnwrap(screen.accessNodes().first { $0.focused })
+        XCTAssertEqual(field.label, "Last")
+        XCTAssertEqual(field.frame.maxY, 150)
+    }
+
+    func testRevealShowsALinkInsideTheContentInsets() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) { Text(spans: [["text": "Read the "], ["text": "rules", "link": "https://example.com/rules"]]).frame(width: 300, height: 200); Rect().frame(width: 10, height: 500) } }.contentInsets(top: 130).fillWidth().fillHeight()
+        """)
+        func link() throws -> CGRect { try XCTUnwrap(screen.accessNodes().first { $0.label == "rules" }).frame }
+        XCTAssertGreaterThan(try link().maxY, 210)
+        try perform(screen, "rules", .reveal)
+        XCTAssertEqual(try link().maxY, 200, accuracy: 0.01)
+    }
+
+    func testRevealMovesAScaledScrollViewByItsOwnPoints() throws {
+        let screen = try open("""
+        ZStack { ScrollView { VStack(spacing: 0) { for i in range(20) { Text("Row \\(i)").frame(width: 80, height: 20) } } }.contentInsets(bottom: 50).frame(width: 100, height: 100).scale(2) }.fillWidth().fillHeight()
+        """)
+        try perform(screen, "Row 10", .reveal)
+        XCTAssertEqual(try XCTUnwrap(screen.accessNodes().first { $0.label == "Row 10" }).frame.maxY, 100, accuracy: 0.01)
+    }
+
+    func testRevealUsesTheWholeViewWhenTheContentInsetsLeaveNoRoom() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) { for i in range(20) { Text("Row \\(i)").frame(width: 80, height: 40) } } }.contentInsets(top: 220).fillWidth().fillHeight()
+        """)
+        try perform(screen, "Row 0", .reveal)
+        XCTAssertEqual(try XCTUnwrap(screen.accessNodes().first { $0.label == "Row 0" }).frame.maxY, 200)
+    }
+
     func testAnEmbeddedScreenIsReadInPlace() throws {
         let window = try open("VStack(spacing: 0) { Button(\"Back\").frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 60); TextField(\"Outer\").frame(width: 200, height: 40) }")
         let child = try open("state taps = 0\nVStack { Button(\"Send \\(taps)\").frame(width: 200, height: 30).onTap { taps += 1 }; TextField(\"Inner\").frame(width: 200, height: 30) }")
