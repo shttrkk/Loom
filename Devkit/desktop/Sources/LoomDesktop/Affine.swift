@@ -2,6 +2,7 @@ import Foundation
 
 struct Area {
     static let nowhere = Area(left: .infinity, top: .infinity, right: -.infinity, bottom: -.infinity)
+    static let everywhere = Area(left: -.infinity, top: -.infinity, right: .infinity, bottom: .infinity)
 
     var left: Double, top: Double, right: Double, bottom: Double
 
@@ -22,6 +23,12 @@ struct Area {
     func touches(_ o: Area, within margin: Double = 0) -> Bool {
         left - margin <= o.right && right + margin >= o.left && top - margin <= o.bottom && bottom + margin >= o.top
     }
+
+    func contains(_ o: Area) -> Bool { o.left >= left && o.top >= top && o.right <= right && o.bottom <= bottom }
+
+    func grown(by d: Double) -> Area { Area(left: left - d, top: top - d, right: right + d, bottom: bottom + d) }
+
+    func joined(_ o: Area) -> Area { Area(left: min(left, o.left), top: min(top, o.top), right: max(right, o.right), bottom: max(bottom, o.bottom)) }
 
     func shared(_ o: Area) -> Area {
         guard touches(o) else { return .nowhere }
@@ -49,6 +56,7 @@ struct Affine {
     }
 
     var isStraight: Bool { abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && d > 0 }
+    var isEven: Bool { abs(a * a + b * b - c * c - d * d) < 1e-9 && abs(a * c + b * d) < 1e-9 }
     var magnitude: Double { abs(a * d - b * c).squareRoot() }
 
     var inverse: Affine? {
@@ -63,8 +71,9 @@ struct Affine {
         return t
     }
 
-    func area(_ r: CGRect) -> Area {
-        let r = Area(r)
+    func area(_ r: CGRect) -> Area { area(Area(r)) }
+
+    func area(_ r: Area) -> Area {
         if b == 0, c == 0, a >= 0, d >= 0 { return Area(left: a * r.left + tx, top: d * r.top + ty, right: a * r.right + tx, bottom: d * r.bottom + ty) }
         let p = apply(r.left, r.top), q = apply(r.right, r.top), u = apply(r.left, r.bottom), v = apply(r.right, r.bottom)
         return Area(left: min(p.x, q.x, u.x, v.x), top: min(p.y, q.y, u.y, v.y), right: max(p.x, q.x, u.x, v.x), bottom: max(p.y, q.y, u.y, v.y))

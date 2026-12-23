@@ -28,6 +28,8 @@ struct PressScales {
     private var reducesMotion = false
     private var motions: [Motion] = []
 
+    var elements: [Element] { motions.compactMap(\.element) }
+
     static func replacesDimming(_ e: Element) -> Bool { e.style.pressScale != 1 && !liftsGlass(e) }
 
     private static func scales(_ e: Element) -> Bool {

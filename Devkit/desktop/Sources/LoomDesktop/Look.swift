@@ -44,7 +44,7 @@ final class Look {
         skipped = s.hidden || s.maskContent
         raised = s.zIndex != 0
         draws = Self.draws(e.kind)
-        clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty
+        clips = Reach.clips(e)
         bounded = s.clip || scrolls
         opacity = Double(s.opacity)
         padding = s.padding
@@ -63,7 +63,7 @@ final class Look {
     private static func surface(_ e: Element, _ palette: Palette) -> Surface {
         let s = e.style
         guard e.kind != .textField, e.kind != .searchField, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty, s.gradient == .null, s.backdrop == .null,
-              s.borderSides == .null, s.mask == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
+              s.borderSides == .null, s.mask == .null, s.shader == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
