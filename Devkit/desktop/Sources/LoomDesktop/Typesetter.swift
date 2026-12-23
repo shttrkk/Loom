@@ -140,7 +140,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func sweep() {
-        for (key, element) in waiting where !images.loading(element.style.image) {
+        for (key, element) in waiting {
+            let loading = !element.style.image.isEmpty && images.resolve(element.style.image, symbol: element.style.symbol).map { images.loading($0.name) } == true
+            guard !loading else { continue }
             element.invalidateLayout()
             waiting[key] = nil
         }
@@ -283,9 +285,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func imageSize(_ element: Element) -> CGSize {
         let s = element.style
-        if s.width == nil, s.height == nil, !s.image.isEmpty {
-            if let size = images.size(s.image) { return size }
-            if images.loading(s.image) { waiting[ObjectIdentifier(element)] = element }
+        if s.width == nil, s.height == nil, !s.image.isEmpty,
+           let name = images.resolve(s.image, symbol: s.symbol)?.name {
+            if let size = images.size(name) { return size }
+            if images.loading(name) { waiting[ObjectIdentifier(element)] = element }
         }
         let side = CGFloat(palette.face(element.effectiveFont).size)
         let w = s.width.flatMap { $0.isFinite ? $0 : nil }, h = s.height.flatMap { $0.isFinite ? $0 : nil }

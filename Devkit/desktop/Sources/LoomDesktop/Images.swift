@@ -62,12 +62,34 @@ final class Images {
         return id
     }
 
-    func art(_ name: String) -> Art? {
-        if let known = arts[name] { return known }
+    func art(_ name: String, report: Bool = true) -> Art? {
+        if let known = arts[name] {
+            if known == nil, report { Log.missing("image", name) }
+            return known
+        }
         let made = load(name)
-        if made == nil { Log.missing("image", name) }
+        if made == nil, report { Log.missing("image", name) }
         arts[name] = .some(made)
         return made
+    }
+
+    static func isSymbolName(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 }
+    }
+
+    private func available(_ name: String) -> Bool {
+        switch art(name, report: false) {
+        case .vector?: return true
+        case let .bitmap(id, _)?: return probe(id).state != 2
+        case nil: return false
+        }
+    }
+
+    func resolve(_ name: String, symbol: Value) -> (name: String, tinted: Bool)? {
+        guard case let .record(r) = symbol, Self.isSymbolName(name) else { return (name, false) }
+        if available(name) { return (name, true) }
+        guard let fallback = r["fallback"]?.asString, !fallback.isEmpty else { return nil }
+        return (fallback, true)
     }
 
     private func load(_ name: String) -> Art? {
