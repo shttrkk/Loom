@@ -7,6 +7,7 @@ final class Painter {
     let type: Typesetter
     let images: Images
     var palette: Palette { type.palette }
+    var scale = 1.0
     var time = 0.0 {
         didSet {
             active = loom_host_active()
@@ -21,6 +22,7 @@ final class Painter {
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
+    var timeEntry: TimeEntry?
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -189,13 +191,14 @@ final class Painter {
             }
         }
         #endif
-        let ink = gradient == nil ? fillInk(e) : nil
+        let ink = gradient == nil && ShaderFill(s.shader) == nil ? fillInk(e) : nil
         if s.backdrop != .null { surface(s.backdrop, c, bounds, radii) }
         if let ink, let mask = s.mask.fields, let name = mask["image"]?.asString, let id = images.picture(name) {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
             return
         }
+        if e.kind == .rect, shaderFill(e, c, bounds) { again(1.0 / 60) }
         let sides = s.borderSides.fields
         let border = sides == nil && e.kind != .segments ? Double(s.borderWidth) : 0
         c.fill(bounds, radii, ink, gradient: gradient, border: border, borderInk: border > 0 ? palette.ink(s.borderColor, "separator") : .clear)
@@ -302,7 +305,8 @@ final class Painter {
         case .divider: divider(e, c, inner)
         case .toggle: toggle(e, c, bounds)
         case .segments: segments(e, c, bounds)
-        case .slider, .stepSlider: slider(e, c, inner)
+        case .slider: slider(e, c, inner)
+        case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
         case .spinner, .infiniteProgress: spinner(e, c, inner)
         case .radialProgress: radial(e, c, bounds)
@@ -316,7 +320,8 @@ final class Painter {
         case .chartPreview: chartPreview(e, c, bounds)
         case .chartLegend: chartLegend(e, c, bounds)
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
-        case .timePicker, .glassWave, .scene3D, .particles:
+        case .timePicker: timePicker(e, c)
+        case .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
@@ -351,7 +356,7 @@ final class Painter {
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
 
-    private func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+    func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let s = e.style
         var name = name, tint = palette.ink(s.tint)
         if s.hasStateContent {
@@ -549,7 +554,6 @@ final class Painter {
 
     private static func fraction(_ e: Element) -> CGFloat {
         let s = e.style
-        if e.kind == .stepSlider { return s.stepCount > 1 ? CGFloat(s.value) / CGFloat(s.stepCount - 1) : 0 }
         let low = s.minValue, high = s.maxValue
         guard high > low else { return CGFloat(max(0, min(1, s.progress ?? s.value))) }
         return CGFloat(max(0, min(1, ((s.progress ?? s.value) - low) / (high - low))))
@@ -717,28 +721,47 @@ final class Painter {
     }
 
     private func stories(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        guard case let .record(r) = e.style.storyRing else { return }
-        let count = min(64, r["count"]?.asInt ?? 0), unseen = r["unseen"]?.asInt ?? 0
-        guard count > 0 else { return }
-        let wide = r["lineWidth"]?.asDouble ?? 2, thin = r["seenWidth"]?.asDouble ?? 1
-        let fresh = r["colors"]?.asList?.compactMap { palette.ink(ColorRef($0)) } ?? []
-        let from = fresh.first ?? palette.ink(.token("storyUnreadStart"), "accent"), to = fresh.last ?? palette.ink(.token("storyUnreadEnd"), "accent")
-        let seen = palette.ink(.token("storyRead"), "secondary")
-        let radius = Double(min(bounds.width, bounds.height)) / 2 - wide / 2
-        let gap = count > 1 ? min(0.2, .pi / Double(count) / 2) + wide / radius : 0
-        for i in 0..<count {
-            let isNew = i >= count - unseen
-            let start = -.pi / 2 + Double(i) / Double(count) * 2 * .pi + gap / 2, end = -.pi / 2 + Double(i + 1) / Double(count) * 2 * .pi - gap / 2
-            guard isNew else {
-                c.arc(CGPoint(x: bounds.midX, y: bounds.midY), radius, start, end, width: thin, seen)
-                continue
-            }
-            let parts = max(1, 16 / count)
-            for k in 0..<parts {
-                let a = start + (end - start) * Double(k) / Double(parts), b = start + (end - start) * Double(k + 1) / Double(parts)
-                c.arc(CGPoint(x: bounds.midX, y: bounds.midY), radius, a, b, width: wide, from.mixed(to, (sin((a + b) / 2) + 1) / 2), round: true)
+        guard case let .record(r) = e.style.storyRing, LoomRuntimeLimits.isSane(bounds) else { return }
+        let count = Int(max(0, min(1_000_000, r["count"]?.asFiniteDouble ?? 0)))
+        let unseen = Int(max(0, min(Double(count), r["unseen"]?.asFiniteDouble ?? 0)))
+        let active = r["active"]?.isTruthy ?? (unseen > 0), live = r["live"]?.isTruthy ?? false
+        let rounded = r["rounded"]?.isTruthy ?? false, spacing = max(0, min(1, r["spacing"]?.asFiniteDouble ?? 1))
+        let width = active ? (r["lineWidth"]?.asFiniteDouble ?? 2) : (r["seenWidth"]?.asFiniteDouble ?? 1)
+        let side = Double(min(bounds.size.width, bounds.size.height)), radius = (side - width) / 2
+        guard width > 0, radius > 0 else { return }
+
+        func colors(_ key: String, _ fallback: [Ink]) -> [Ink] {
+            guard let value = r[key] else { return fallback }
+            let inks = (value.asList ?? [value]).prefix(256).compactMap { palette.ink(ColorRef($0)) }
+            return inks.isEmpty ? fallback : inks
+        }
+        let fresh: [Ink]
+        if live {
+            fresh = colors("liveColors", [Ink(rgb: 0xff3777), Ink(rgb: 0xff2d55)])
+        } else if r["close"]?.isTruthy == true {
+            fresh = colors("closeColors", [Ink(rgb: 0x7cd636), Ink(rgb: 0x26b470)])
+        } else {
+            fresh = colors("colors", [Ink(rgb: 0x34c76f), Ink(rgb: 0x3da1fd)])
+        }
+        let seen = colors("seen", [palette.isDark ? palette.ink(nil, "secondary").opaque(0.5) : Ink(rgb: 0xd8d8e1)])
+        let center = CGPoint(x: bounds.midX, y: bounds.midY), gap = 3 * spacing
+        guard !live, !rounded, (2..<50).contains(count), gap >= 2, 2 * .pi * radius / Double(count) - gap >= 1 else {
+            let rect = CGRect(x: Double(center.x) - radius, y: Double(center.y) - radius, width: radius * 2, height: radius * 2)
+            let corner = rounded ? min(floor(side * 0.33), radius) : radius
+            c.stroke(rect, Radii(corner), width: width, colors: live || active ? fresh : seen)
+            return
+        }
+        let step = 2 * .pi / Double(count), inset = gap / (2 * radius)
+        func segments(_ range: Range<Int>, _ colors: [Ink]) {
+            for i in range {
+                let start = Double(i) * step - .pi / 2
+                c.storyArc(center, radius, start + inset, start + step - inset, width: width, colors: colors)
             }
         }
+        let split = count - unseen
+        segments(0..<split, seen)
+        segments(split..<count, fresh)
+        if unseen > 0, split > 0, spacing < 1 { segments(0..<split, fresh.map { $0.opaque(1 - spacing) }) }
     }
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {

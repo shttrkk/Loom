@@ -119,6 +119,33 @@ struct Canvas {
         for stop in g.stops { loom_gradient_stop(Float(stop.at), stop.ink.faded(alpha).packed) }
     }
 
+    private func verticalGradient(_ colors: [Ink], top: Double = 0, bottom: Double = 1) {
+        guard colors.count > 1, bottom > top else { return }
+        loom_gradient(180)
+        for (i, ink) in colors.enumerated() {
+            let at = Double(i) / Double(colors.count - 1)
+            loom_gradient_stop(Float((at - top) / (bottom - top)), ink.faded(alpha).packed)
+        }
+    }
+
+    func stroke(_ rect: CGRect, _ radii: Radii, width: Double, colors: [Ink]) {
+        guard let ink = colors.first else { return }
+        outline(rect, radii)
+        verticalGradient(colors)
+        loom_path_stroke(ink.faded(alpha).packed, Float(width * t.magnitude), 1, 1)
+    }
+
+    func storyArc(_ center: CGPoint, _ radius: Double, _ from: Double, _ to: Double, width: Double, colors: [Ink]) {
+        guard let ink = colors.first, radius > 0, to - from > 0.001 else { return }
+        if colors.count > 1 {
+            let a = sin(from), b = sin(to), diameter = 2 * radius + width
+            let top = (1 + min(a, b)) * radius / diameter
+            let bottom = (from...to).contains(.pi / 2) ? 1 : ((1 + max(a, b)) * radius + width) / diameter
+            verticalGradient(colors, top: top, bottom: bottom)
+        }
+        arc(center, radius, from, to, width: width, ink)
+    }
+
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
 
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear) {
