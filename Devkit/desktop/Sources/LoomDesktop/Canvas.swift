@@ -53,6 +53,8 @@ struct Canvas {
     var t = Affine()
     var alpha = 1.0
     var clip: (rect: CGRect, radii: Radii)?
+    var stencil: Stencil?
+    var pen: Pen?
 
     func rounded(_ rect: CGRect, _ radii: Radii) -> (CGRect, Radii) {
         guard let clip, !clip.radii.isZero else { return (rect, radii) }
@@ -76,14 +78,14 @@ struct Canvas {
         return (shared, out)
     }
 
-    private func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
+    func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
         let area = t.area(rect), scale = t.magnitude, radii = radii.isZero ? radii : radii.map { $0 * scale }
         guard let clip, !clip.radii.isZero else { return (area, radii) }
         let (shared, corners) = rounded(area.rect, radii)
         return (Area(shared), corners)
     }
 
-    private func outline(_ r: CGRect, _ radii: Radii) {
+    func outline(_ r: CGRect, _ radii: Radii) {
         let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY)
         let k = 0.5522847498
         loom_path_begin()
@@ -96,21 +98,24 @@ struct Canvas {
         if radii.bl > 0 { cubic(x0 + radii.bl * (1 - k), y1, x0, y1 - radii.bl * (1 - k), x0, y1 - radii.bl) }
         line(x0, y0 + radii.tl)
         if radii.tl > 0 { cubic(x0, y0 + radii.tl * (1 - k), x0 + radii.tl * (1 - k), y0, x0 + radii.tl, y0) }
-        loom_path_close()
+        close()
     }
 
     func move(_ x: Double, _ y: Double) {
         let p = t.apply(x, y)
+        if let pen { return pen.move(CGPoint(x: p.x, y: p.y)) }
         loom_path_move(Float(p.x), Float(p.y))
     }
 
     func line(_ x: Double, _ y: Double) {
         let p = t.apply(x, y)
+        if let pen { return pen.line(CGPoint(x: p.x, y: p.y)) }
         loom_path_line(Float(p.x), Float(p.y))
     }
 
     func cubic(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double, _ x: Double, _ y: Double) {
         let a = t.apply(ax, ay), b = t.apply(bx, by), p = t.apply(x, y)
+        if let pen { return pen.cubic(CGPoint(x: a.x, y: a.y), CGPoint(x: b.x, y: b.y), CGPoint(x: p.x, y: p.y)) }
         loom_path_cubic(Float(a.x), Float(a.y), Float(b.x), Float(b.y), Float(p.x), Float(p.y))
     }
 
@@ -128,6 +133,7 @@ struct Canvas {
             if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk) }
             return
         }
+        if let stencil { return fill(rect, radii, ink, g, border, borderInk, inside: stencil) }
         let ink = (ink ?? .clear).faded(alpha)
         guard t.isStraight else {
             outline(rect, radii)
@@ -161,24 +167,28 @@ struct Canvas {
         let count = 24
         let area = t.bounds(rect)
         loom_clip_push(Float(area.minX), Float(area.minY), Float(area.width), Float(area.height))
-        func ellipse(_ k: Double) {
-            let w = Double(radial.radius.width) * k, h = Double(radial.radius.height) * k, cx = Double(radial.center.x), cy = Double(radial.center.y), c = 0.5522847498
-            move(cx + w, cy)
-            cubic(cx + w, cy + h * c, cx + w * c, cy + h, cx, cy + h)
-            cubic(cx - w * c, cy + h, cx - w, cy + h * c, cx - w, cy)
-            cubic(cx - w, cy - h * c, cx - w * c, cy - h, cx, cy - h)
-            cubic(cx + w * c, cy - h, cx + w, cy - h * c, cx + w, cy)
-            loom_path_close()
+        func ellipse(_ c: Canvas, _ k: Double) {
+            let w = Double(radial.radius.width) * k, h = Double(radial.radius.height) * k, cx = Double(radial.center.x), cy = Double(radial.center.y), bend = 0.5522847498
+            c.move(cx + w, cy)
+            c.cubic(cx + w, cy + h * bend, cx + w * bend, cy + h, cx, cy + h)
+            c.cubic(cx - w * bend, cy + h, cx - w, cy + h * bend, cx - w, cy)
+            c.cubic(cx - w, cy - h * bend, cx - w * bend, cy - h, cx, cy - h)
+            c.cubic(cx + w * bend, cy - h, cx + w, cy - h * bend, cx + w, cy)
+            c.close()
         }
         for i in 0..<count {
             loom_path_begin()
-            ellipse(Double(i + 1) / Double(count))
-            if i > 0 { ellipse(Double(i) / Double(count)) }
+            cut {
+                ellipse($0, Double(i + 1) / Double(count))
+                if i > 0 { ellipse($0, Double(i) / Double(count)) }
+            }
             loom_path_fill(ink((Double(i) + 0.5) / Double(count)).faded(alpha).packed, true)
         }
         if last.ink.a > 0 {
-            outline(rect, radii)
-            ellipse(1)
+            cut {
+                $0.outline(rect, radii)
+                ellipse($0, 1)
+            }
             loom_path_fill(last.ink.faded(alpha).packed, true)
         }
         loom_clip_pop()
@@ -187,14 +197,20 @@ struct Canvas {
     func shadow(_ rect: CGRect, radius: Double, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
         guard ink.a * alpha > 0, rect.width > 0, rect.height > 0 else { return }
         let r = t.bounds(rect), k = t.magnitude
+        if stencil != nil {
+            let reach = r.offsetBy(dx: CGFloat(dx * k), dy: CGFloat(dy * k)).union(r).insetBy(dx: CGFloat(-2 * blur * k), dy: CGFloat(-2 * blur * k))
+            return within(reach) { $0.shadow(rect, radius: radius, dx: dx, dy: dy, blur: blur, ink) }
+        }
         loom_shadow(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(radius * k), Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
     }
 
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
         let scale = Float(t.magnitude), ink = (tint ?? .clear).packed
         for line in 0..<block.lines {
-            let p = t.apply(x + block.lead(line, width: width, align: align), y + block.baselines[line])
-            loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), scale, Float(alpha), tint != nil, ink)
+            let start = x + block.lead(line, width: width, align: align), p = t.apply(start, y + block.baselines[line])
+            within(reach(block, line, start, y)) { _ in
+                loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), scale, Float(alpha), tint != nil, ink)
+            }
         }
     }
 
@@ -202,6 +218,11 @@ struct Canvas {
         let whole = t.area(picture)
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return true }
+        if stencil != nil {
+            var painted = true
+            within(r.rect, c) { painted = $0.image(id, rect, picture: picture, radii, time: time, tint: tint) && painted }
+            return painted
+        }
         return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
                                 Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), tint?.packed ?? 0, Float(alpha))
     }
@@ -212,6 +233,7 @@ struct Canvas {
         var inner = self
         if !radii.isZero {
             inner.clip = (area.rect, radii.map { $0 * t.magnitude })
+            if let stencil { inner.stencil = stencil.cut(Stencil(rect, radii, t, limit: stencil.limit, scale: stencil.scale)) }
         } else if let clip, Area(clip.rect).touches(area) {
             inner.clip = clip
         }

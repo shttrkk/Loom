@@ -73,7 +73,7 @@ extension Canvas {
             case .quad:
                 cubic(last.x + (p[0].x - last.x) * 2 / 3, last.y + (p[0].y - last.y) * 2 / 3, p[1].x + (p[0].x - p[1].x) * 2 / 3, p[1].y + (p[0].y - p[1].y) * 2 / 3, p[1].x, p[1].y)
             case .cubic: cubic(p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y)
-            case .close: loom_path_close()
+            case .close: close()
             }
             last = p.last ?? start
         }
@@ -155,7 +155,7 @@ extension Canvas {
     }
 
     private func shape(_ c: VectorContent, _ n: VectorNode, _ current: Ink, _ tint: Ink?) {
-        func paint(_ paint: VectorPaint, _ opacity: Float) -> (ink: Ink, gradient: Bool)? {
+        func paint(_ paint: VectorPaint, _ opacity: Float, _ kept: CGRect? = nil) -> (ink: Ink, gradient: Bool)? {
             let k = Double(opacity) * alpha
             switch paint {
             case .none: return nil
@@ -171,7 +171,7 @@ extension Canvas {
                 let unit = g.userSpace ? Affine() : Affine.scale(Double(box.width), Double(box.height)).then(.translation(Double(box.minX), Double(box.minY)))
                 let place = c.affine(g.transform).then(unit).then(t)
                 let from = place.apply(Double(g.coords[0]), Double(g.coords[1])), to = place.apply(Double(g.coords[2]), Double(g.coords[3]))
-                let area = t.bounds(box)
+                let area = kept ?? t.bounds(box)
                 let dx = to.x - from.x, dy = to.y - from.y, length = hypot(dx, dy)
                 guard length > 0 else { return (Ink(rgba: first).faded(k), false) }
                 let ux = dx / length, uy = dy / length
@@ -185,21 +185,28 @@ extension Canvas {
         }
         if !n.fill.isNone {
             loom_path_begin()
-            trace(c, n)
-            if let fill = paint(n.fill, n.fillOpacity) { loom_path_fill(fill.ink.packed, n.evenOdd) }
+            let kept = cut { $0.trace(c, n) }
+            if let fill = paint(n.fill, n.fillOpacity, kept) { loom_path_fill(fill.ink.packed, n.evenOdd) }
         }
         if !n.stroke.isNone, n.strokeWidth > 0 {
-            loom_path_begin()
-            trace(c, n)
-            if n.dashCount > 0 {
-                for i in Int(n.dashStart)..<Int(n.dashStart + n.dashCount) { loom_path_dash(Float(Double(c.dashes[i]) * t.magnitude)) }
+            let width = Double(n.strokeWidth) * t.magnitude
+            within(reach(width) { $0.trace(c, n) }) { canvas in
+                loom_path_begin()
+                canvas.trace(c, n)
+                if n.dashCount > 0 {
+                    for i in Int(n.dashStart)..<Int(n.dashStart + n.dashCount) { loom_path_dash(Float(Double(c.dashes[i]) * t.magnitude)) }
+                }
+                if let stroke = paint(n.stroke, n.strokeOpacity) { loom_path_stroke(stroke.ink.packed, Float(width), UInt32(n.cap), UInt32(n.join)) }
             }
-            if let stroke = paint(n.stroke, n.strokeOpacity) { loom_path_stroke(stroke.ink.packed, Float(Double(n.strokeWidth) * t.magnitude), UInt32(n.cap), UInt32(n.join)) }
         }
     }
 
     func arc(_ center: CGPoint, _ radius: Double, _ from: Double, _ to: Double, width: Double, _ ink: Ink, round: Bool = true) {
         guard abs(to - from) > 0.001, radius > 0 else { return }
+        if stencil != nil {
+            let r = CGFloat(radius + width / 2)
+            return within(t.bounds(CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)), Radii(Double(r) * t.magnitude)) { $0.arc(center, radius, from, to, width: width, ink, round: round) }
+        }
         let count = max(1, Int((abs(to - from) / (.pi / 4)).rounded(.up)))
         let step = (to - from) / Double(count), k = 4.0 / 3 * tan(step / 4) * radius
         let cx = Double(center.x), cy = Double(center.y)

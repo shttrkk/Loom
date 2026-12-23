@@ -33,11 +33,13 @@ extension Painter {
                 continue
             }
             loom_path_begin()
-            canvas.move(Double(outline.start.x), Double(outline.start.y))
-            for curve in outline.curves {
-                canvas.cubic(Double(curve.control1.x), Double(curve.control1.y), Double(curve.control2.x), Double(curve.control2.y), Double(curve.end.x), Double(curve.end.y))
+            canvas.cut { canvas in
+                canvas.move(Double(outline.start.x), Double(outline.start.y))
+                for curve in outline.curves {
+                    canvas.cubic(Double(curve.control1.x), Double(curve.control1.y), Double(curve.control2.x), Double(curve.control2.y), Double(curve.end.x), Double(curve.end.y))
+                }
+                canvas.close()
             }
-            loom_path_close()
             loom_path_fill(ink.faded(Double(shape.opacity) * c.alpha).packed, false)
         }
         if blob.model.isMoving(at: time) { again(VoiceBlob.frame) }
