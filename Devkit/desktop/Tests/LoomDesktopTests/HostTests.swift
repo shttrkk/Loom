@@ -543,6 +543,34 @@ final class HostTests: XCTestCase {
         XCTAssertFalse(events.joined().contains("secret"))
     }
 
+    func testHorizontalScrollBindingsMeasureFromTheLeadingEdge() throws {
+        let viewport = CGSize(width: 100, height: 20), center = CGPoint(x: 50, y: 10)
+        for rightToLeft in [false, true] {
+            let screen = try open("""
+            state pos = -1
+            state bounds = nil
+            ScrollView(.horizontal, offset: $pos) {
+                Rect().frame(width: 300, height: 20)
+            }.geometry($bounds).onChange { emit("scroll", pos, newValue, bounds.x, bounds.fromTrailing) }
+            """, rightToLeft: rightToLeft)
+            var events: [[Double]] = []
+            screen.emitted = { _, args in events.append(args.compactMap(\.asDouble)); return true }
+            let direction = rightToLeft ? 1.0 : -1.0
+            screen.frame(viewport, scale: 1, time: 0)
+            screen.scroll(center, dx: direction * 37.5, dy: 0, precise: true)
+            screen.frame(viewport, scale: 1, time: 1)
+            screen.scroll(center, dx: direction * 300, dy: 0, precise: true)
+            screen.frame(viewport, scale: 1, time: 2)
+            screen.frame(CGSize(width: 320, height: 20), scale: 1, time: 3)
+            XCTAssertEqual(events, [
+                [0, 0, 0, 200],
+                [37.5, 37.5, 37.5, 162.5],
+                [200, 200, 200, 0],
+                [0, 0, 0, 0],
+            ], "rtl \(rightToLeft)")
+        }
+    }
+
     func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {
         let screen = try open("""
         state showKnob = true
