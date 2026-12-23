@@ -204,7 +204,7 @@ public enum ColorRef: Hashable {
     }
 
     static func packed(_ c: [Double]) -> UInt32 {
-        c.reduce(UInt32(0)) { $0 << 8 | UInt32((Swift.max(0, Swift.min(1, $1)) * 255).rounded()) }
+        LoomRGBA(components: c).packed
     }
 
     static func mixedRGBA(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
