@@ -50,6 +50,7 @@ final class Screen: LoomRuntimeDelegate {
     private var scrollRouter = ScrollRouter()
     private var pageSettles: [ObjectIdentifier: () -> Void] = [:]
     private var shown = false
+    private var hasPinnedRows = false
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
     private let loadMore = LoomLoadMoreTracker()
@@ -193,14 +194,22 @@ final class Screen: LoomRuntimeDelegate {
             unrevealed = nil
             if e === painter.field?.element {
                 reveal(e, pages: false)
+                session.keptElements = keptElements
                 root = session.layout(in: size)
             }
         }
         for _ in 0..<4 {
+            if realizeStickyRows() {
+                session.keptElements = keptElements
+                root = session.layout(in: size)
+                continue
+            }
             let appeared = session.runAppearanceHandlers(), measured = measure()
             guard appeared || measured else { break }
+            session.keptElements = keptElements
             root = session.layout(in: size)
         }
+        let pinsChanged = updateStickyPins()
         if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
            e.kind == .colorPicker || Painter.KnobSlider(e) != nil { drag = nil }
         if let pressed = painter.pressed, pressed.kind == .button, pressed.style.disabled {
@@ -209,10 +218,9 @@ final class Screen: LoomRuntimeDelegate {
             buttonPressCancelled = true
         }
         if let e = painter.presses.target, e.style.disabled || isBusy(e) { painter.presses.end(at: time) }
-        if hoveredRows != session.rowGeneration {
-            hoveredRows = session.rowGeneration
-            if let pointer { hover(pointer) }
-        }
+        let rowsChanged = hoveredRows != session.rowGeneration
+        if rowsChanged { hoveredRows = session.rowGeneration }
+        if rowsChanged || pinsChanged, let pointer { hover(pointer) }
         if let selection = painter.selection {
             let e = selection.element
             if e?.parent == nil && e !== root || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
@@ -224,10 +232,14 @@ final class Screen: LoomRuntimeDelegate {
                 onFieldSync?(field, false)
             }
         }
+        if let entry = painter.timeEntry {
+            if let e = entry.element, isShown(e), !e.style.disabled { entry.sync(e) } else { focus(nil) }
+        }
         let tokens = document.meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) }
         if tokens != tokenState { dress(tokens) }
         painter.time = time
         painter.reducesMotion = reducesMotion
+        painter.scale = scale
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
         if let child = hoveredChild, !nested.values.contains(where: { $0 === child }) {
@@ -243,7 +255,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private var keptElements: [Element] {
-        [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, gesture?.element, hoverTarget].compactMap { $0 } + dropTargets
+        [painter.field?.element, painter.selection?.element, painter.timeEntry?.element, pinched, painter.pressed, drag, gesture?.element, hoverTarget].compactMap { $0 } + dropTargets + keptStickyRows()
     }
 
     private func measure() -> Bool {
@@ -307,13 +319,146 @@ final class Screen: LoomRuntimeDelegate {
         return found
     }
 
+    private func stickyTop(of fe: Element) -> CGFloat? {
+        guard fe.isLazy, fe.rowCount > 0, let list = fe.layoutParent, list.kind == .list, isShown(fe) else { return nil }
+        var offset = list.style.padding.top
+        var node = list
+        while true {
+            offset += node.frame.minY
+            guard let parent = node.layoutParent else { return nil }
+            if parent.kind == .scroll {
+                let top = parent.scrollOffset.y - offset + parent.contentInsetTop
+                return top.isFinite ? top : nil
+            }
+            node = parent
+        }
+    }
+
+    private func stickyTarget(_ fe: Element) -> (index: Int, y: CGFloat)? {
+        guard fe.stickyRows != nil, let top = stickyTop(of: fe), let hit = fe.stickyHeader(top: top),
+              fe.rowOffsets.indices.contains(hit.row), hit.y.isFinite else { return nil }
+        return (hit.row, hit.y)
+    }
+
+    private func keptStickyRows() -> [Element] {
+        var kept: [Element] = []
+        for fe in runtime.lazyForEaches {
+            guard let target = stickyTarget(fe), let rows = fe.lazyRows, rows.indices.contains(target.index), let row = rows[target.index] else { continue }
+            kept.append(row)
+        }
+        return kept
+    }
+
+    private func realizeStickyRows() -> Bool {
+        var changed = false
+        for fe in runtime.lazyForEaches {
+            guard let target = stickyTarget(fe), let rows = fe.lazyRows, rows.indices.contains(target.index), rows[target.index] == nil else { continue }
+            if runtime.realize(fe, row: target.index) != nil { changed = true }
+        }
+        return changed
+    }
+
+    @discardableResult
+    private func updateStickyPins() -> Bool {
+        var any = false, changed = false
+        for fe in runtime.lazyForEaches {
+            let old = fe.pinnedRow
+            var next: (row: Element, dy: CGFloat)?
+            if let target = stickyTarget(fe), let rows = fe.lazyRows, rows.indices.contains(target.index), let row = rows[target.index] {
+                let dy = target.y - fe.rowOffsets[target.index]
+                if dy.isFinite, dy > 0 {
+                    next = (row, dy)
+                    any = true
+                }
+            }
+            if old?.row !== next?.row || old?.dy != next?.dy {
+                fe.pinnedRow = next
+                changed = true
+            }
+        }
+        hasPinnedRows = any
+        return changed
+    }
+
+    private func pinOwner(_ fe: Element) -> Element? {
+        var node = fe.parent
+        while let x = node {
+            if !x.kind.isTransparent, painter.look(x).clips { return x }
+            node = x.parent
+        }
+        return nil
+    }
+
+    private func hitPinned(in owner: Element?, at p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        for fe in runtime.lazyForEaches.reversed() {
+            guard let pin = Painter.pinned(fe), pinOwner(fe) === owner else { continue }
+            var chain: [Element] = []
+            var node: Element? = fe
+            while let x = node, x !== owner {
+                chain.append(x)
+                node = x.parent
+            }
+            guard node === owner else { continue }
+            var q = p
+            var shown = true
+            for x in chain.reversed() {
+                let xLook = painter.look(x)
+                if x === runtime.root ? xLook.hidden : xLook.skipped {
+                    shown = false
+                    break
+                }
+                if let parent = x.parent, parent.kind == .fits || (parent.kind.isTransparent && parent.layoutParentKind == .fits), !parent.hostsChosenAlternative(x) {
+                    shown = false
+                    break
+                }
+                if !x.kind.isTransparent, let lp = x.layoutParent, lp.isPager, !lp.pageAttached(x) {
+                    shown = false
+                    break
+                }
+                if x.kind.isTransparent { continue }
+                if xLook.moves(x) {
+                    guard let back = Painter.pose(x).inverse else {
+                        shown = false
+                        break
+                    }
+                    q = back.apply(q)
+                } else {
+                    q = CGPoint(x: q.x - x.frame.origin.x, y: q.y - x.frame.origin.y)
+                }
+                let inside = q.x >= 0 && q.y >= 0 && q.x < x.frame.size.width && q.y < x.frame.size.height
+                if !inside && xLook.bounded {
+                    shown = false
+                    break
+                }
+                if x.kind.isScroll { q = CGPoint(x: q.x + x.scrollOffset.x, y: q.y + x.scrollOffset.y) }
+            }
+            guard shown else { continue }
+            let pinLook = painter.look(pin.row)
+            guard !pinLook.skipped else { continue }
+            if let found = hit(pin.row, pinLook, CGPoint(x: q.x, y: q.y - pin.dy), match) { return found }
+        }
+        return nil
+    }
+
     private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         let look = painter.look(e)
-        return look.hidden ? nil : hit(e, look, p, match)
+        guard !look.hidden else { return nil }
+        if hasPinnedRows, let found = hitPinned(in: nil, at: p, match) { return found }
+        return hit(e, look, p, match)
     }
 
     private func hit(_ e: Element, _ look: Look, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
-        if e.kind.isTransparent { return hitChildren(e, p, match) }
+        if e.kind.isTransparent {
+            if let pin = Painter.pinned(e) {
+                var found: (element: Element, local: CGPoint)?
+                painter.forEachShown(e, backwards: true) { child, childLook in
+                    if child !== pin.row { found = hit(child, childLook, p, match) }
+                    return found == nil
+                }
+                return found
+            }
+            return hitChildren(e, p, match)
+        }
         let frame = e.frame, local: CGPoint
         if look.moves(e) {
             guard let back = Painter.pose(e).inverse else { return nil }
@@ -325,6 +470,7 @@ final class Screen: LoomRuntimeDelegate {
         let inside = x >= 0 && y >= 0 && x < frame.size.width.native && y < frame.size.height.native
         if !inside && look.bounded { return nil }
         let within = e.kind.isScroll ? CGPoint(x: x + e.scrollOffset.x.native, y: y + e.scrollOffset.y.native) : local
+        if hasPinnedRows, look.clips, let found = hitPinned(in: e, at: within, match) { return found }
         if let found = hitChildren(e, within, match) { return found }
         guard inside else { return nil }
         if e.style.roundHit {
@@ -341,7 +487,7 @@ final class Screen: LoomRuntimeDelegate {
         if s.disabled && s.onTap == nil { return false }
         switch e.kind {
         case .toggle, .slider: return s.binding != nil || s.onTap != nil || s.onChange != nil
-        case .stepSlider, .segments, .button, .chart, .chartPreview, .chartLegend: return !s.disabled
+        case .stepSlider, .segments, .button, .timePicker, .chart, .chartPreview, .chartLegend: return !s.disabled
         default: return s.onTap != nil || s.onLongPress != nil || s.onDoubleTap != nil || s.onPress != nil
         }
     }
@@ -615,6 +761,10 @@ final class Screen: LoomRuntimeDelegate {
             drag = e
             return change(e, .string(ColorPicker.of(e).press(local, in: e.frame.size)))
         }
+        if e.kind == .timePicker {
+            gesture = nil
+            return pick(e, local)
+        }
         painter.pressed = e
         if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
         clearing = clears(e, at: local)
@@ -650,6 +800,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         resign()
         if e.kind == .slider || e.kind == .stepSlider {
+            if e.kind == .stepSlider, !painter.track(e).pressArea.contains(local) { return }
             if clicks == 2, !e.style.disabled, Painter.KnobSlider(e) != nil {
                 change(e, .double(e.style.origin ?? e.style.minValue))
                 return
@@ -918,6 +1069,7 @@ final class Screen: LoomRuntimeDelegate {
             if let color = ColorPicker.of(e).drag(to: local, in: e.frame.size) { change(e, .string(color)) }
             return
         }
+        if e.kind == .stepSlider { return step(e, to: Double(painter.track(e).step(at: local.x))) }
         let s = e.style
         if let slider = Painter.KnobSlider(e) {
             let f = max(0, min(1, Double((local.x - slider.track.minX) / slider.track.width)))
@@ -932,12 +1084,7 @@ final class Screen: LoomRuntimeDelegate {
             fraction = (local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16)
         }
         let f = max(0, min(1, Double(fraction)))
-        if e.kind == .stepSlider {
-            let index = Int((f * Double(max(0, s.stepCount - 1))).rounded())
-            if Double(index) != currentValue(s).rounded(.towardZero) { change(e, .int(index)) }
-        } else {
-            step(e, to: s.minValue + f * (s.maxValue - s.minValue))
-        }
+        step(e, to: s.minValue + f * (s.maxValue - s.minValue))
     }
 
     func holdDelay(_ p: CGPoint) -> Double? {
@@ -1059,6 +1206,7 @@ final class Screen: LoomRuntimeDelegate {
                 e.scrollOffset.x = CGFloat(step.newOffset)
             }
         }
+        if !result.steps.isEmpty { updateStickyPins() }
         hoverAfterScroll(p)
         return !result.steps.isEmpty
     }
@@ -1154,16 +1302,44 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func window(_ e: Element) -> Affine {
-        var pose = Painter.pose(e), parent = e.parent
+        var pose = Painter.pose(e), child = e, parent = e.parent
         while let x = parent {
+            if let pin = Painter.pinned(x), pin.row === child { pose = pose.then(.translation(0, Double(pin.dy))) }
             if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
             if !x.kind.isTransparent { pose = pose.then(Painter.pose(x)) }
+            child = x
             parent = x.parent
         }
         return pose
     }
 
+    private func pick(_ e: Element, _ local: CGPoint) {
+        if let index = TimeLayout(e, type).field(at: local) { focus(e, field: index) }
+    }
+
+    private func focus(_ e: Element, field index: Int) {
+        if let entry = painter.timeEntry, entry.element === e { return entry.select(index) }
+        focus(nil)
+        painter.timeEntry = TimeEntry(e, index: index, session: Self.nextSession())
+        publish()
+    }
+
+    private func isShown(_ e: Element) -> Bool {
+        let path = Array(sequence(first: e) { $0.parent })
+        return path.last === runtime.root && !path.contains { $0.style.hidden } && !e.isInactiveAlternative
+    }
+
+    private static func nextSession() -> UInt32 {
+        sessions = sessions == .max ? 1 : sessions + 1
+        return sessions
+    }
+
     private func focus(_ e: Element?, notify: Bool = true) {
+        if painter.timeEntry != nil {
+            painter.timeEntry = nil
+            publish()
+            loom_host_redraw()
+        }
         guard e == nil ? painter.field != nil : painter.field?.element !== e else { return }
         composed = nil
         painter.menu = nil
@@ -1175,10 +1351,7 @@ final class Screen: LoomRuntimeDelegate {
                 runtime.perform(action: action, on: element, arguments: [.bool(false), .bool(false), .bool(true)])
             }
         }
-        painter.field = e.map {
-            Self.sessions = Self.sessions == .max ? 1 : Self.sessions + 1
-            return Field($0, texts: painter.texts, session: Self.sessions, since: clock.now)
-        }
+        painter.field = e.map { Field($0, texts: painter.texts, session: Self.nextSession(), since: clock.now) }
         if let e, let slot = focusedFieldSlot {
             var owner: Element? = e
             while let field = owner, field.style.id.isEmpty { owner = field.parent }
@@ -1531,6 +1704,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func publish() {
+        if let entry = painter.timeEntry { return loom_host_field(entry.session, "", true, 0, 0, .max, .max, 0, 0, 0, 0) }
         if painter.field == nil, parent != nil || nested.values.contains(where: \.editing) { return }
         let e = painter.field?.element, edit = painter.field?.edit, secure = e.map { Field.secret($0) || KeyEntry.holds($0) } ?? false
         let marked = edit?.marked, none = UInt32.max
@@ -1546,11 +1720,12 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func owner(_ session: UInt32) -> Screen? {
-        painter.field?.session == session ? self : nested.values.lazy.compactMap { $0.owner(session) }.first
+        painter.field?.session == session || painter.timeEntry?.session == session ? self : nested.values.lazy.compactMap { $0.owner(session) }.first
     }
 
     func edit(_ kind: UInt32, session: UInt32, range: Range<Int>?, text: String, selected: Range<Int>?) {
         if let owner = owner(session), owner !== self { return owner.edit(kind, session: session, range: range, text: text, selected: selected) }
+        if kind == 0, painter.timeEntry?.session == session { return type(text) }
         guard let field = painter.field, field.session == session, let e = field.element else { return }
         guard !Field.secret(e) || kind == 0 || kind == 4 else { return }
         tooltips.dismiss()
@@ -1591,6 +1766,10 @@ final class Screen: LoomRuntimeDelegate {
 
     func type(_ text: String) {
         hideTooltips()
+        if let entry = painter.timeEntry, let e = entry.element {
+            if !isBusy(e), let time = entry.type(text) { change(e, time) }
+            return
+        }
         if painter.field == nil, let child = nested.values.first(where: \.editing) { return child.type(text) }
         guard let field = painter.field, !refuses(text, in: field) else { return }
         if let e = field.element, KeyEntry.holds(e) { return enter(e, KeyEntry.text("paste", text)) }
@@ -1630,7 +1809,7 @@ final class Screen: LoomRuntimeDelegate {
                                      "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
 
     var openMenu: EditMenu? { painter.menu }
-    var editing: Bool { painter.field?.element != nil || nested.values.contains(where: \.editing) }
+    var editing: Bool { painter.field?.element != nil || painter.timeEntry?.element != nil || nested.values.contains(where: \.editing) }
 
     func show(_ values: [String: Value]) {
         updates.merge(values) { $1 }
@@ -1672,6 +1851,10 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         if name == "c", !editing, let text = selectedText { return _ = Self.copyVisible(text) }
+        if let entry = painter.timeEntry {
+            if name == "escape" { focus(nil) } else { entry.key(name, back: extending) }
+            return
+        }
         if painter.field == nil, let child = nested.values.first(where: \.editing) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
         if name == "tab" { return tab(back: extending) }
@@ -1751,7 +1934,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func accessNodes() -> [Access.Node] {
-        Access(screen: self, type: type, field: painter.field, texts: painter.texts, place: { self.window($0).then(self.placement) },
+        Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, texts: painter.texts, strings: environment.strings, place: { self.window($0).then(self.placement) },
                embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
     }
 
@@ -1770,6 +1953,7 @@ final class Screen: LoomRuntimeDelegate {
             return open(e, link)
         }
         guard !s.disabled || (action == .press && s.onTap != nil) else { return }
+        if e.kind == .timePicker { return adjust(e, Int(node.part) - 1, action, to: value) }
         switch action {
         case .press:
             if let press = s.onAccessibilityPress { return runtime.perform(action: press, on: e, directInput: true) }
@@ -1783,7 +1967,8 @@ final class Screen: LoomRuntimeDelegate {
         case .increment, .decrement:
             let up = action == .increment
             if let adjust = s.onAccessibilityAdjust { return runtime.perform(action: adjust, on: e, arguments: [.bool(up)], directInput: true) }
-            step(e, to: currentValue(s) + (up ? 1 : -1) * (e.kind == .stepSlider ? 1 : s.step.flatMap { $0 > 0 ? $0 : nil } ?? (s.maxValue - s.minValue) / 10))
+            if e.kind == .stepSlider { return step(e, to: Double(StepOption.index(currentValue(s), of: s.stepCount) + (up ? 1 : -1))) }
+            step(e, to: currentValue(s) + (up ? 1 : -1) * (s.step.flatMap { $0 > 0 ? $0 : nil } ?? (s.maxValue - s.minValue) / 10))
         case .focus:
             if Field.takes(e) { focus(e) }
         case .edit:
@@ -1799,11 +1984,18 @@ final class Screen: LoomRuntimeDelegate {
         }
     }
 
+    private func adjust(_ e: Element, _ index: Int, _ action: Access.Action, to value: Double) {
+        guard TimeParts(e.style.markers).values.indices.contains(index) else { return }
+        if action == .focus { return focus(e, field: index) }
+        let focused = painter.timeEntry.flatMap { $0.element === e ? $0 : nil }
+        if let time = (focused ?? TimeEntry(e, index: index, session: 0)).adjust(index, action, to: value) { change(e, time) }
+    }
+
     private func step(_ e: Element, to value: Double) {
         let s = e.style
         if e.kind == .stepSlider {
             let index = Int(max(0, min(Double(s.stepCount - 1), value)).rounded())
-            if Double(index) != currentValue(s).rounded(.towardZero) { change(e, .int(index)) }
+            if Double(index) != currentValue(s).rounded() { change(e, .int(index)) }
         } else if e.kind == .slider {
             var next = max(s.minValue, min(s.maxValue, value))
             if let step = s.step, step > 0 { next = min(s.maxValue, s.minValue + ((next - s.minValue) / step).rounded() * step) }
@@ -1825,6 +2017,7 @@ final class Screen: LoomRuntimeDelegate {
                 scroll.sticksToBottom = scroll.scrollOffset.y >= scroll.maxScrollOffset - 0.5
             }
         }
+        updateStickyPins()
     }
 
     private func page(_ name: String) {
@@ -1834,5 +2027,6 @@ final class Screen: LoomRuntimeDelegate {
         e.scrollOffset.y = min(max(0, e.scrollOffset.y + step), e.maxScrollOffset)
         e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
         painter.scrolled = (e, painter.time)
+        updateStickyPins()
     }
 }

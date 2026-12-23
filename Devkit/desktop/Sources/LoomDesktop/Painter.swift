@@ -7,6 +7,7 @@ final class Painter {
     let type: Typesetter
     let images: Images
     var palette: Palette { type.palette }
+    var scale = 1.0
     var time = 0.0 {
         didSet {
             active = loom_host_active()
@@ -21,16 +22,25 @@ final class Painter {
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
+    var timeEntry: TimeEntry?
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
+    private struct Pin {
+        let row: Element
+        let look: Look
+        let canvas: Canvas
+        let visible: Area
+    }
+
     private var wake: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
     var reducesMotion = false
+    private var pins: [Pin] = []
 
     init(type: Typesetter, images: Images) {
         self.type = type
@@ -46,7 +56,12 @@ final class Painter {
         window = canvas.t.bounds(bounds)
         canvas.fill(bounds, background)
         let look = look(root)
+        let outer = pins
+        pins = []
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
+        let captured = pins
+        pins = outer
+        if !captured.isEmpty { flushPins(captured) }
         if let menu { paint(menu, on: canvas) }
         return wake
     }
@@ -104,6 +119,22 @@ final class Painter {
         return false
     }
 
+    static func pinned(_ e: Element) -> (row: Element, dy: CGFloat)? {
+        guard e.isLazy, let pin = e.pinnedRow, pin.row.parent === e, pin.dy.isFinite, pin.dy > 0 else { return nil }
+        return pin
+    }
+
+    private func flushPins(_ list: [Pin]) {
+        for pin in list {
+            let outer = pins
+            pins = []
+            draw(pin.row, pin.look, pin.canvas, pin.visible)
+            let nested = pins
+            pins = outer
+            if !nested.isEmpty { flushPins(nested) }
+        }
+    }
+
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
         forEachShown(e) { child, look in
             draw(child, look, canvas, visible)
@@ -112,7 +143,22 @@ final class Painter {
     }
 
     private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
-        if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        if e.kind.isTransparent {
+            if let pin = Self.pinned(e) {
+                forEachShown(e) { child, childLook in
+                    if child !== pin.row { draw(child, childLook, canvas, visible) }
+                    return true
+                }
+                let pinLook = self.look(pin.row)
+                if !pinLook.skipped {
+                    var shifted = canvas
+                    shifted.t = canvas.t.moved(0, Double(pin.dy))
+                    pins.append(Pin(row: pin.row, look: pinLook, canvas: shifted, visible: visible))
+                }
+                return
+            }
+            return drawChildren(e, canvas, visible)
+        }
         var c = canvas
         c.alpha *= look.opacity
         if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e) { c.alpha *= Double(e.style.pressOpacity) }
@@ -140,7 +186,12 @@ final class Painter {
         c.clipping(bounds, radii) { clipped in
             var inner = clipped
             if scrolls { inner.t = clipped.t.moved(-e.scrollOffset.x.native, -e.scrollOffset.y.native) }
+            let outer = pins
+            pins = []
             drawChildren(e, inner, visible.shared(area))
+            let captured = pins
+            pins = outer
+            if !captured.isEmpty { flushPins(captured) }
         }
         if scrolls { scroller(e, c) }
     }
@@ -189,13 +240,14 @@ final class Painter {
             }
         }
         #endif
-        let ink = gradient == nil ? fillInk(e) : nil
+        let ink = gradient == nil && ShaderFill(s.shader) == nil ? fillInk(e) : nil
         if s.backdrop != .null { surface(s.backdrop, c, bounds, radii) }
         if let ink, let mask = s.mask.fields, let name = mask["image"]?.asString, let id = images.picture(name) {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
             return
         }
+        if e.kind == .rect, shaderFill(e, c, bounds) { again(1.0 / 60) }
         let sides = s.borderSides.fields
         let border = sides == nil && e.kind != .segments ? Double(s.borderWidth) : 0
         c.fill(bounds, radii, ink, gradient: gradient, border: border, borderInk: border > 0 ? palette.ink(s.borderColor, "separator") : .clear)
@@ -302,7 +354,8 @@ final class Painter {
         case .divider: divider(e, c, inner)
         case .toggle: toggle(e, c, bounds)
         case .segments: segments(e, c, bounds)
-        case .slider, .stepSlider: slider(e, c, inner)
+        case .slider: slider(e, c, inner)
+        case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
         case .spinner, .infiniteProgress: spinner(e, c, inner)
         case .radialProgress: radial(e, c, bounds)
@@ -316,7 +369,8 @@ final class Painter {
         case .chartPreview: chartPreview(e, c, bounds)
         case .chartLegend: chartLegend(e, c, bounds)
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
-        case .timePicker, .glassWave, .scene3D, .particles:
+        case .timePicker: timePicker(e, c)
+        case .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
@@ -351,7 +405,7 @@ final class Painter {
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
 
-    private func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+    func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let s = e.style
         var name = name, tint = palette.ink(s.tint)
         if s.hasStateContent {
@@ -549,7 +603,6 @@ final class Painter {
 
     private static func fraction(_ e: Element) -> CGFloat {
         let s = e.style
-        if e.kind == .stepSlider { return s.stepCount > 1 ? CGFloat(s.value) / CGFloat(s.stepCount - 1) : 0 }
         let low = s.minValue, high = s.maxValue
         guard high > low else { return CGFloat(max(0, min(1, s.progress ?? s.value))) }
         return CGFloat(max(0, min(1, ((s.progress ?? s.value) - low) / (high - low))))
