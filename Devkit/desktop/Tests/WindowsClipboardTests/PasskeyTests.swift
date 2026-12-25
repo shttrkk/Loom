@@ -7,7 +7,7 @@ import XCTest
 @testable import WindowsClipboard
 
 final class PasskeyTests: XCTestCase {
-    private final class Window: PlatformWindow {
+    final class Window: PlatformWindow {
         let isKeyWindow = true
         let canBecomeKey = true
         let windowNumber = 0

@@ -543,6 +543,10 @@ LoomDesktop installs the system media transport controls as `Platform.current.me
 
 `LOOM_KEYBOARD_SMOKE=1` lets `ShortcutTests` press F18, the up arrow, both Shift keys, Num Lock, 7 on the number pad and the middle and side mouse buttons.
 
+## Windows pointer
+
+`Platform.current.input.mouseLocation` is the position of the pointer in points from the bottom left corner of the primary screen, also outside the windows of the program. The screens are those read at the last change of the displays, and a pointer outside them is placed on the nearest one. While Windows gives no position, as on the lock screen, the last one stays. `pressedMouseButtons` has the left button in bit 0, the right one in bit 1, the middle one in bit 2 and the side buttons in bits 3 and 4, with regard to swapped buttons.
+
 ## Windows keyboard languages
 
 `Platform.current.input.keyboardLanguages` lists the languages of the installed keyboard layouts, and `keyboardLanguage` is the one of the active layout. They are read at startup and when the layout of the window changes, and `keyboardSelectionDidChange` is posted on the main thread. A layout added in the settings appears with the next change. `--verbose` prints the languages at startup and after each change.

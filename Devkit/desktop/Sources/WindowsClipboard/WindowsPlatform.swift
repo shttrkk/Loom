@@ -87,7 +87,7 @@ public final class WindowsPlatform: PlatformServicing {
     public let passkeys: PlatformPasskeys
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
-         secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: WindowsAssistiveSource? = nil,
+         secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil, pointer: WindowsPointer? = nil, assistive: WindowsAssistiveSource? = nil,
          filePreviews: WindowsFilePreviewBus? = nil, links: WindowsLinkHandler? = nil, microphone: WindowsMicrophoneHost? = nil, address: @escaping () -> Data? = { nil }) {
         base = Platform.current
         self.secrets = secrets ?? base.secrets
@@ -95,7 +95,8 @@ public final class WindowsPlatform: PlatformServicing {
         self.notifications = notifications ?? base.notifications
         input = idle.map { [base] in
             HostInput(base: base.input, idle: $0, languages: { keyboard.map { ($0.keyboardLanguages, $0.keyboardLanguage) } },
-                      selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts)
+                      selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts,
+                      pointer: pointer.map { pointer in ({ pointer.location }, { pointer.pressedButtons }) })
         } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
         let appHost = items == nil && appearance == nil && taskbar == nil ? nil
@@ -202,6 +203,14 @@ public final class WindowsPlatform: PlatformServicing {
         WindowsIdleTime(lastInput: { UInt32(exactly: loom_idle_last_input()) }, ticks: { loom_idle_ticks() })
     }
 
+    static func systemPointer() -> WindowsPointer {
+        WindowsPointer(cursor: {
+            var point = POINT()
+            return GetCursorPos(&point) ? (Int(point.x), Int(point.y)) : nil
+        }, layout: { WindowsDisplayLayout(WindowsScreens.known().map(\.monitor)) }, isPressed: { GetAsyncKeyState($0) < 0 },
+        buttonsAreSwapped: { GetSystemMetrics(SM_SWAPBUTTON) != 0 })
+    }
+
     static func secrets(app: String) -> PlatformSecrets? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first.map {
             WindowsSecrets(folder: $0.appendingPathComponent(app).appendingPathComponent("Secrets"), protection: HostDataProtection())
@@ -229,7 +238,7 @@ public final class WindowsPlatform: PlatformServicing {
         let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
                                        taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app), webViews: webViews(app: app),
-                                       keyboard: HostKeyboard.connect(), shortcuts: WindowsGlobalShortcuts(host: HostShortcuts(), onMain: onMain),
+                                       keyboard: HostKeyboard.connect(), shortcuts: WindowsGlobalShortcuts(host: HostShortcuts(), onMain: onMain), pointer: systemPointer(),
                                        links: program.map { WindowsLinkHandler(executable: $0, registry: HostRegistry()) }, microphone: microphone, address: address)
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()

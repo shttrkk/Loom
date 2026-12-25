@@ -13,11 +13,12 @@ final class HostInputTests: XCTestCase {
         let mouseLocation = CGPoint(x: 3, y: 4)
         let pressedMouseButtons = 1
         var hasMonitoringPermission = true
+        var event: PlatformInputEvent?
         var calls: [String] = []
 
         func requestMonitoringPermission() { calls.append("permission") }
         func latinCharacter(forKeyCode keyCode: UInt16) -> String? { "key \(keyCode)" }
-        func pointerEvent(_ kind: PlatformEventKind, at point: CGPoint, in window: PlatformWindow) -> PlatformInputEvent? { nil }
+        func pointerEvent(_ kind: PlatformEventKind, at point: CGPoint, in window: PlatformWindow) -> PlatformInputEvent? { event }
         func postEvent(_ event: PlatformInputEvent, atStart: Bool) {}
         func monitorGlobalShortcuts(_ handler: @escaping (PlatformShortcutEvent) -> Void) -> PlatformObservation? { observation("global shortcuts") }
         func monitorLocalShortcuts(_ handler: @escaping (PlatformShortcutEvent, Int) -> Void) -> PlatformObservation? { observation("local shortcuts") }
@@ -28,6 +29,55 @@ final class HostInputTests: XCTestCase {
             calls.append(call)
             return PlatformBlockObservation {}
         }
+    }
+
+    private final class Window: PlatformWindow {
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let isKeyWindow = true, canBecomeKey = true, isExposed = true
+        let windowNumber = 1
+        let backingScaleFactor: CGFloat = 1
+        let visibleScreenFrame: CGRect? = nil
+        let contentHost: PlatformHost? = nil
+        let pointerLocation = CGPoint()
+        func hasFocus(in host: PlatformHost) -> Bool { false }
+        func orderFrontRegardless() {}
+        func setCaptureExclusion(_ rect: CGRect?) -> Bool { false }
+        func convertToScreen(_ rect: CGRect) -> CGRect { rect }
+        func convertFromScreen(_ rect: CGRect) -> CGRect { rect }
+        func host(at point: CGPoint) -> PlatformHost? { nil }
+    }
+
+    func testThePointerOfTheHostReplacesThatOfTheBase() {
+        var location = CGPoint(x: -10, y: 20), buttons = 0
+        let input = HostInput(base: Base(), idle: { 0 }, pointer: ({ location }, { buttons }))
+        XCTAssertEqual(input.mouseLocation, CGPoint(x: -10, y: 20))
+        XCTAssertEqual(input.pressedMouseButtons, 0)
+        (location, buttons) = (CGPoint(x: 30, y: 40), 2)
+        XCTAssertEqual(input.mouseLocation, CGPoint(x: 30, y: 40))
+        XCTAssertEqual(input.pressedMouseButtons, 2)
+    }
+
+    func testAPointerEventIsMadeWhenTheBaseHasNone() throws {
+        let base = Base(), window = Window()
+        let input = HostInput(base: base, idle: { 0 }, pointer: ({ CGPoint() }, { 0 }))
+        for kind in [PlatformEventKind.mouseDown, .rightMouseDown, .mouseUp] {
+            let event = try XCTUnwrap(input.pointerEvent(kind, at: CGPoint(x: 12, y: 34), in: window))
+            XCTAssertEqual(event.kind, kind)
+            XCTAssertEqual(event.locationInWindow, CGPoint(x: 12, y: 34))
+            XCTAssertTrue(event.hostWindow === window)
+            XCTAssertEqual(event.clickCount, 1)
+            XCTAssertEqual((event as? DesktopInputEvent)?.typeMask, DesktopInputEvent.mask(for: kind))
+        }
+        base.event = DesktopInputEvent(typeMask: 1, location: CGPoint())
+        XCTAssertTrue(input.pointerEvent(.mouseDown, at: CGPoint(), in: window) === base.event)
+    }
+
+    func testWithoutAPointerOfTheHostThePointerEventIsThatOfTheBase() {
+        let base = Base(), window = Window()
+        let input = HostInput(base: base) { 0 }
+        XCTAssertNil(input.pointerEvent(.mouseDown, at: CGPoint(), in: window))
+        base.event = DesktopInputEvent(typeMask: 1, location: CGPoint())
+        XCTAssertTrue(input.pointerEvent(.mouseDown, at: CGPoint(), in: window) === base.event)
     }
 
     func testLanguagesOfTheHostReplaceThoseOfTheBase() {

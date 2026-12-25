@@ -69,6 +69,15 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(input.interactionIdleTime, 90)
     }
 
+    func testThePointerComesFromTheReadings() {
+        let bounds = WindowsRect(left: 0, top: 0, right: 1920, bottom: 1080)
+        let monitor = WindowsMonitor(devicePath: "main", bounds: bounds, workArea: bounds, dpi: 96, refreshRate: 60, isPrimary: true)
+        let pointer = WindowsPointer(cursor: { (10, 80) }, layout: { WindowsDisplayLayout([monitor]) }, isPressed: { $0 == 2 }, buttonsAreSwapped: { false })
+        let input = WindowsPlatform(FakeOwner(), idle: { 90 }, pointer: pointer).input
+        XCTAssertEqual(input.mouseLocation, CGPoint(x: 10, y: 1000))
+        XCTAssertEqual(input.pressedMouseButtons, 2)
+    }
+
     func testDrivePathDoesNotAdvertiseURL() {
         let owner = FakeOwner()
         let board = WindowsPlatform(owner).pasteboard

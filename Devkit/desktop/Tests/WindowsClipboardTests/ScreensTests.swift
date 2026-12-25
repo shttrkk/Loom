@@ -75,6 +75,25 @@ final class ScreensTests: XCTestCase {
         XCTAssertFalse(Platform.current.screens.all.isEmpty)
     }
 
+    func testThePlatformInstallsThePointer() {
+        let previous = Platform.current
+        defer { Platform.install(previous) }
+        WindowsPlatform.install()
+        XCTAssertNotNil(Platform.current.input.pointerEvent(.mouseDown, at: CGPoint(), in: PasskeyTests.Window()))
+    }
+
+    func testThePointerIsOnOneOfTheScreens() throws {
+        var pixel = POINT()
+        try XCTSkipUnless(GetCursorPos(&pixel), "the session has no pointer")
+        let previous = Platform.current
+        defer { Platform.install(previous) }
+        WindowsPlatform.install()
+        let point = Platform.current.input.mouseLocation
+        let screens = Platform.current.screens.all.map(\.frame)
+        XCTAssertTrue(screens.contains { $0.minX <= point.x && point.x < $0.maxX && $0.minY < point.y && point.y <= $0.maxY }, "\(point) \(screens)")
+        XCTAssertTrue((0..<32).contains(Platform.current.input.pressedMouseButtons))
+    }
+
     private func monitor(_ path: String, x: Int, primary: Bool = false) -> WindowsMonitor {
         let bounds = WindowsRect(left: x, top: 0, right: x + 1920, bottom: 1080)
         return WindowsMonitor(devicePath: path, bounds: bounds, workArea: bounds, dpi: 96, refreshRate: 60, isPrimary: primary)

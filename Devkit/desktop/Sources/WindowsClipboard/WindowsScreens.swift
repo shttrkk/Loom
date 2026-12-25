@@ -57,6 +57,11 @@ final class WindowsScreens: PlatformScreens, PlatformWindowInspecting {
         for id in ids { lock.withLock { handlers[id] }?() }
     }
 
+    static func known() -> [Listed] {
+        let last = listing.withLock { listed }
+        return last.isEmpty ? monitors() : last
+    }
+
     static func monitors() -> [Listed] {
         listing.withLock {
             listed = []
