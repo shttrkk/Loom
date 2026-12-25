@@ -21,6 +21,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::LazyLock;
 use windows::ApplicationModel::DataTransfer::DataTransferManager;
+use windows::UI::Notifications::{ToastNotificationManager, ToastNotificationMode};
 use windows::Win32::{
     Foundation::{E_INVALIDARG, HANDLE, HWND},
     Globalization::LCIDToLocaleName,
@@ -33,8 +34,9 @@ use windows::Win32::{
     UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL},
     UI::Shell::{
         ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID, AssocQueryStringW, BHID_Transfer, FOLDERID_RecycleBinFolder, IDataTransferManagerInterop, IShellItem,
-        ITransferSource, KF_FLAG_DEFAULT, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
-        SHGetKnownFolderItem, SIGDN_FILESYSPATH, ShellExecuteExW, TSF_NORMAL,
+        ITransferSource, KF_FLAG_DEFAULT, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, QUERY_USER_NOTIFICATION_STATE, QUNS_ACCEPTS_NOTIFICATIONS,
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
+        SHGetKnownFolderItem, SHQueryUserNotificationState, SIGDN_FILESYSPATH, ShellExecuteExW, TSF_NORMAL,
     },
     UI::WindowsAndMessaging::InternalGetWindowText,
 };
@@ -123,6 +125,15 @@ pub fn audible() -> Result<bool> {
     }
 }
 
+fn unrestricted(mode: Result<ToastNotificationMode>, state: Result<QUERY_USER_NOTIFICATION_STATE>) -> bool {
+    matches!((mode, state), (Ok(ToastNotificationMode::Unrestricted), Ok(QUNS_ACCEPTS_NOTIFICATIONS)))
+}
+
+pub fn toasts_unrestricted() -> bool {
+    let mode = ToastNotificationManager::GetDefault().and_then(|manager| manager.NotificationMode());
+    unrestricted(mode, unsafe { SHQueryUserNotificationState() })
+}
+
 fn item(path: &str) -> Result<IShellItem> {
     if path.split('\\').any(|name| name.ends_with(['.', ' '])) {
         return Err(E_INVALIDARG.into());
@@ -206,4 +217,18 @@ pub fn share_manager(window: u64) -> Result<DataTransferManager> {
 
 pub fn show_share(window: u64) -> Result<()> {
     unsafe { factory::<DataTransferManager, IDataTransferManagerInterop>()?.ShowShareUIForWindow(HWND(window as _)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toasts_are_unrestricted_only_when_the_mode_and_the_shell_both_say_so() {
+        let modes: Vec<_> = (0..4).map(|mode| Ok(ToastNotificationMode(mode))).chain([Err(E_INVALIDARG.into())]).collect();
+        let states: Vec<_> = (0..9).map(|state| Ok(QUERY_USER_NOTIFICATION_STATE(state))).chain([Err(E_INVALIDARG.into())]).collect();
+        let pairs = modes.iter().flat_map(|mode| states.iter().map(move |state| (mode.clone(), state.clone())));
+        let free: Vec<_> = pairs.filter(|(mode, state)| unrestricted(mode.clone(), state.clone())).collect();
+        assert_eq!(free, [(Ok(ToastNotificationMode::Unrestricted), Ok(QUNS_ACCEPTS_NOTIFICATIONS))]);
+    }
 }
