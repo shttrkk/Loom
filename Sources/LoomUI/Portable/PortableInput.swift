@@ -69,7 +69,7 @@ public final class LoomPortableInput: LoomInputHost {
     }
 
     func deliver(_ event: LoomInputEvent, to send: (LoomInputEvent) -> Bool) -> Bool {
-        handling(event) { route(event, to: send) }
+        handling(event) { offered !== event && isConsumed(event) || send(event) }
     }
 
     public func handling<Result>(_ event: LoomInputEvent, _ body: () -> Result) -> Result {
@@ -78,8 +78,6 @@ public final class LoomPortableInput: LoomInputHost {
         defer { currentEvent = previous }
         return body()
     }
-
-    private func route(_ event: LoomInputEvent, to send: (LoomInputEvent) -> Bool) -> Bool { offered !== event && isConsumed(event) || send(event) }
 
     private func isConsumed(_ event: LoomInputEvent) -> Bool {
         (modifiers, eventTime) = (event.eventModifiers, event.timestamp)

@@ -2132,7 +2132,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func handling(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32, _ body: () -> Void) {
-        guard kind == 1 || kind == 2 else { return body() }
+        guard kind < 3 else { return body() }
         LoomPortableInput.shared.handling(input(kind, p, button: button, clicks: clicks, modifiers: modifiers), body)
     }
 

@@ -6024,6 +6024,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, kinds)
         XCTAssertEqual(places, Array(repeating: inside, count: 8) + [CGPoint(x: -1, y: -1), outside])
         XCTAssertEqual(taken, kinds.map { $0 != .exited })
+        for (kind, event) in zip(kinds, events) { stage.handling(event.kind, inside, button: event.button, clicks: 1, modifiers: 0) { XCTAssertEqual(LoomPortableInput.shared.currentEvent?.eventKind, kind == .exited ? nil : kind) } }
     }
 
     func testAWindowHearsWhenAModifierGoesDownAndUp() throws {
