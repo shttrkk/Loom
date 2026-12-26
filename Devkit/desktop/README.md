@@ -74,7 +74,9 @@ The tests run on Windows with `windows/test.sh`, from Git Bash. Build `loom_gpui
 
 ## Fingers on a touchscreen
 
-A finger taps and scrolls. A slider, a step slider, a colour picker and a `ChartPreview` follow it at once, also inside a list. A view with `onDrag` follows it at once too, unless it stands in a view that scrolls or has an `onMenu`: there it follows after a hold, so the list still scrolls. A row with `onMove` always waits for the hold. A held finger that lifts without a move opens the menu. The rule is `LoomFingerReach` in LoomCore, and the drag goes the way of the mouse, so `dragThreshold`, `onScrub` and the rest work as with a mouse.
+A finger taps and scrolls. A slider, a step slider, a colour picker and a `ChartPreview` follow it at once, also inside a list. A view with `onDrag` follows it at once too, unless it stands in a view that scrolls or has an `onMenu`: there it follows after a hold, so the list still scrolls. With an `onLongPress` of its own and outside a list it gets the press at once in spite of the menu: a hold runs `onLongPress`, and the drag starts after 8 points. A row with `onMove` always waits for the hold. A held finger that lifts without a move opens the menu. The rule is `LoomFingerReach` in LoomCore, and the drag goes the way of the mouse, so `dragThreshold`, `onScrub` and the rest work as with a mouse.
+
+A tap on a field asks for the on-screen keyboard, and leaving the field puts it away. Windows opens it when no other keyboard is attached, or always if its settings say so. While it covers a window with a field, the page ends above it and the window keeps its size. A window without a border, with a greatest size or with fixed proportions keeps its whole page.
 
 ## Dragging selected text
 

@@ -2030,6 +2030,8 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
+    public func field(_ asked: UInt32) -> CGRect? { asked == session ? typedView.map { $0.convert($0.visibleRect, to: nil) } : nil }
+
     public func caret(_ asked: UInt32, _ range: Range<Int>? = nil) -> CGRect? {
         if let edited = edited(asked) { return edited.input.rect(for: range.map { NSRange($0) } ?? edited.input.selection).map { edited.view.convert($0.rect, to: nil) } }
         guard asked != 0, asked == session, let (pane, text) = typing else { return nil }

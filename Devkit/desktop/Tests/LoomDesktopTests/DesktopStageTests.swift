@@ -655,6 +655,7 @@ final class DesktopStageTests: XCTestCase {
         let session = Screen.nextSession() - 1
         XCTAssertEqual(stage.caret(session), CGRect(x: 15, y: 30, width: 1, height: 16))
         XCTAssertNil(stage.caret(session + 1))
+        XCTAssertEqual([session, session + 1].map(stage.field), [CGRect(x: 10, y: 20, width: 100, height: 50), nil])
         XCTAssertFalse(stage.takesText(0, session: session + 1, text: "a"))
         XCTAssertTrue(stage.takesText(1, session: session, text: "に"))
         show("に")

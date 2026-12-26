@@ -33,6 +33,11 @@ final class FingerDragTests: XCTestCase {
         XCTAssertEqual(follow(.up, 5), [.move(point(5)), .release(point(5))])
     }
 
+    func testAFingerThatPressesAtOnceMovesOnlyPastItsSlop() {
+        XCTAssertEqual(follow(.down, 0, .pressesAtOnce) + follow(.moved, 8) + follow(.up, -8), [.press(start, lifts: false), .release(start)])
+        XCTAssertEqual(follow(.down, 0, .pressesAtOnce) + follow(.moved, 9) + follow(.moved, 8) + follow(.up, 8), [.press(start, lifts: false), .move(point(9)), .move(point(8)), .release(point(8))])
+    }
+
     func testAHeldFingerDragsOnceItMovesPastItsSlop() {
         XCTAssertEqual(follow(.down, 0, .dragsAfterHold), [])
         XCTAssertFalse(finger.isClaimed)

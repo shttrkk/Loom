@@ -3480,10 +3480,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return playKey(letter, modifiers: isRepeat ? 32 : 0) != nil
     }
 
+    public func field(_ session: UInt32) -> CGRect? {
+        guard let screen = owner(session), let e = screen.painter.field?.element ?? screen.painter.timeEntry?.element else { return nil }
+        return screen.window(e).then(screen.placement).bounds(CGRect(origin: .zero, size: e.frame.size))
+    }
+
     public func caret(_ session: UInt32, _ range: Range<Int>) -> CGRect? {
         if let owner = owner(session), owner !== self { return owner.caret(session, range) }
         guard let field = painter.field, field.session == session, let e = field.element else { return nil }
-        if KeyEntry.holds(e) { return window(e).then(placement).bounds(CGRect(origin: .zero, size: e.frame.size)) }
+        if KeyEntry.holds(e) { return self.field(session) }
         if e.kind == .codeField {
             let entry = painter.digits(e).entry
             return window(e).then(placement).bounds(LoomCodeCells(count: entry.digits.count, in: e.frame.size).frame(entry.cell(at: range.lowerBound)))

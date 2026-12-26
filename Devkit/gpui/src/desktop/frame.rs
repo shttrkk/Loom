@@ -81,6 +81,10 @@ pub fn loom_host_frame_inset(title: char_p::Ref<'_>, color: u32) -> f32 {
     SHAPE.get().filter(|shape| !shape.bare).map_or(0., |_| BAR)
 }
 
+pub fn color() -> Rgba {
+    rgba(COLOR.get())
+}
+
 fn shown() -> Option<Shape> {
     SHAPE.get().filter(|shape| shape.bare || ASKED.get())
 }

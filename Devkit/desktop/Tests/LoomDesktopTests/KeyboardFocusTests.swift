@@ -474,6 +474,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         XCTAssertGreaterThan(caret.minX, 130)
         XCTAssertEqual(menu.frame.minX, caret.minX, accuracy: 0.01)
         XCTAssertEqual(menu.frame.minY, caret.maxY, accuracy: 0.01)
+        XCTAssertEqual(window.field(session)?.contains(caret), true)
         child.key("down", modifiers: 0)
         let selected = try XCTUnwrap(child.openMenu?.selected)
         try menuKey(window)
@@ -492,6 +493,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         _ = press(screen, "tab")
         XCTAssertNil(screen.focused)
         XCTAssertTrue(screen.editing)
+        XCTAssertEqual(screen.painter.timeEntry.flatMap { screen.field($0.session) }?.size, CGSize(width: 120, height: 30))
         events = []
         screen.type("1")
         XCTAssertEqual(events, ["time 1"])

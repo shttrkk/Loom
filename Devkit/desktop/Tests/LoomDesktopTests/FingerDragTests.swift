@@ -131,14 +131,27 @@ final class FingerDragTests: ScreenTestCase {
     }
 
     func testADraggedViewWaitsForTheHoldOnlyWhereTheFingerHasAnotherUse() throws {
-        let drag = "Rect().frame(width: 200, height: 40).onDrag { emit(\"drag\", round(dx), ended) }"
-        for (source, atOnce) in [(drag, true), ("\(drag).onMenu { emit(\"menu\") }", false), (scrolling(drag), false)] {
+        let drag = "Rect().frame(width: 200, height: 40).onDrag { emit(\"drag\", round(dx), ended) }", menu = "\(drag).onMenu { emit(\"menu\") }", hold = "\(menu).onLongPress { }"
+        for (source, atOnce) in [(drag, true), (menu, false), (hold, true), (scrolling(drag), false), (scrolling(hold), false)] {
             try open("ZStack(alignment: .topLeading) { \(source) }.frame(width: 200, height: 200)")
             XCTAssertEqual(finger(0, 50, 20), atOnce, source)
             if !atOnce { XCTAssertTrue(finger(1, 50, 20), source) }
             XCTAssertTrue(finger(2, 90, 20), source)
             XCTAssertFalse(finger(3, 90, 20), source)
             XCTAssertEqual(events, ["drag 40 false", "drag 40 true"], source)
+        }
+    }
+
+    func testAHeldFingerRunsTheLongPressOfADraggedViewAndNotItsMenu() throws {
+        try open("Rect().frame(width: 200, height: 40).onTap { emit(\"tap\") }.onMenu { emit(\"menu\") }.onLongPress { emit(\"hold\") }.onDrag { emit(\"drag\", round(dx), ended) }")
+        for (holds, x, heard) in [(false, 56, ["tap"]), (true, 56, ["hold"]), (true, 90, ["hold", "drag 40 false", "drag 40 true"])] as [(Bool, Float, [String])] {
+            XCTAssertTrue(finger(0, 50, 20))
+            XCTAssertTrue(finger(2, 56, 20))
+            if holds { settle() }
+            XCTAssertTrue(finger(2, x, 20))
+            XCTAssertFalse(finger(3, x, 20))
+            XCTAssertEqual(events, heard)
+            events = []
         }
     }
 

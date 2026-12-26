@@ -7,6 +7,7 @@ use gpui::{
     ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions, Pixels, Point, canvas, div, px, size,
 };
+use gpui::prelude::FluentBuilder;
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
 use std::{
@@ -208,6 +209,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         access::begin(window, time);
         frame::begin(window);
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
+        field::follow_tap(window);
         media::read_asked();
         stage::sweep(cx, window);
     }
@@ -782,6 +784,7 @@ impl Render for Screen {
                 )),
             )
             .children(drag_out::layer())
+            .when_some(field::covered(window), |page, covered| page.pb(covered).bg(frame::color()))
     }
 }
 
@@ -895,6 +898,9 @@ fn listen(window: &mut Window) {
             }
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(2, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
+            if e.button == MouseButton::Left && window.last_input_was_touch() {
+                field::tapped(e.position);
+            }
             settle(window, cx);
         }
     });

@@ -1,4 +1,4 @@
-use super::{panes, window::settle};
+use super::{panes, window::{loom_host_redraw, settle}, wm};
 use gpui::{
     App, Bounds, Div, FocusHandle, InputHandler, InteractiveElement, Pixels, Point, Stateful, UTF16Selection, Window, bounds,
     point, px, size,
@@ -13,6 +13,8 @@ use std::{
 const NONE: u32 = u32::MAX;
 const REPEATED_TEXT: u32 = 9;
 const MAX_IDLE_FIELD_TEXT: usize = 4096;
+const LEAST_PAGE: Pixels = px(160.);
+const TOUCH_SLOP: Pixels = px(8.);
 
 #[derive_ReprC]
 #[repr(C)]
@@ -80,6 +82,8 @@ struct Native {
     focus: Option<FocusHandle>,
     seen: Field,
     placed: Bounds<Pixels>,
+    tap: Option<Point<Pixels>>,
+    has_keyboard: bool,
 }
 
 thread_local! {
@@ -231,10 +235,36 @@ pub fn attend(window: &mut Window, cx: &mut App) {
         Attend::TextChanged(focus) => window.notify_text_input_changed(&focus),
         Attend::SelectionChanged(focus) => window.notify_text_selection_changed(&focus),
     }
+    if !active() && NATIVE.with_borrow_mut(|n| std::mem::take(&mut n.has_keyboard)) {
+        window.dismiss_virtual_keyboard();
+    }
 }
 
 pub fn active() -> bool {
     FIELD.with_borrow(|f| f.session != 0 && !f.offered)
+}
+
+pub fn tapped(at: Point<Pixels>) {
+    NATIVE.with_borrow_mut(|n| n.tap = Some(at));
+    loom_host_redraw();
+}
+
+pub fn follow_tap(window: &Window) {
+    let Some(at) = NATIVE.with_borrow_mut(|n| n.tap.take()) else { return };
+    let session = FIELD.with_borrow(|f| f.session);
+    if active() && place(session, None).is_some_and(|field| field.dilate(TOUCH_SLOP).contains(&at)) {
+        NATIVE.with_borrow_mut(|n| n.has_keyboard = true);
+        window.request_virtual_keyboard();
+    }
+}
+
+pub fn covered(window: &Window) -> Option<Pixels> {
+    if FIELD.with_borrow(|f| f.session == 0) || wm::settles(panes::current()) {
+        return None;
+    }
+    let height = window.viewport_size().height;
+    let page = window.fully_visible_bounds().bottom().max(LEAST_PAGE);
+    (page < height).then(|| height - page)
 }
 
 pub fn moved() -> bool {
@@ -258,6 +288,12 @@ pub fn replay(kind: u32, text: &str, selected: Option<Range<usize>>, window: &mu
         1 => session.replace_and_mark_text_in_range(None, text, selected, window, cx),
         _ => session.unmark_text(window, cx),
     }
+}
+
+fn place(session: u32, range: Option<Range<usize>>) -> Option<Bounds<Pixels>> {
+    let (start, end) = ends(range);
+    let rect = (HOOKS.get()?.rect)(session, start, end);
+    rect.found.then(|| bounds(point(px(rect.x), px(rect.y)), size(px(rect.w), px(rect.h))))
 }
 
 pub(super) struct Session(pub(super) u32);
@@ -327,10 +363,7 @@ impl InputHandler for Session {
 
     fn bounds_for_range(&mut self, range: Range<usize>, window: &mut Window, _: &mut App) -> Option<Bounds<Pixels>> {
         panes::enter(window);
-        let hooks = HOOKS.get()?;
-        let (start, end) = ends(Some(range));
-        let rect = (hooks.rect)(self.0, start, end);
-        rect.found.then(|| bounds(point(px(rect.x), px(rect.y)), size(px(rect.w), px(rect.h))))
+        place(self.0, Some(range))
     }
 
     fn character_index_for_point(&mut self, at: Point<Pixels>, window: &mut Window, _: &mut App) -> Option<usize> {
@@ -488,6 +521,107 @@ mod tests {
         assert_eq!(cx.update(|cx| cx.read_clipboard(gpui::ClipboardKind::Primary)).and_then(|item| item.text()).as_deref(), Some("picked"));
         assert_eq!(cx.update(|cx| cx.read_clipboard(gpui::ClipboardKind::Standard)).and_then(|item| item.text()).as_deref(), Some("copied"));
         reset();
+    }
+
+    #[cfg(feature = "capture")]
+    thread_local! {
+        static PAGE: Cell<f32> = const { Cell::new(0.) };
+    }
+
+    #[cfg(feature = "capture")]
+    fn with_window(check: impl FnOnce(&mut gpui::VisualTestContext)) {
+        use super::super::{media, window};
+        use gpui::{TestAppContext, VisualTestContext};
+
+        extern "C" fn frame(_: f32, height: f32, _: f32, _: f64) {
+            PAGE.set(height);
+        }
+        extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn key(_: u32, _: u32, _: u32) {}
+        extern "C" fn edit(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {}
+        extern "C" fn rect(_: u32, start: u32, _: u32) -> LoomHostRect {
+            LoomHostRect { x: 20., y: 20., w: 200., h: 30., found: start == NONE }
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 { NONE }
+
+        let _guard = media::tests::exclusive();
+        reset();
+        window::install_hooks(frame, mouse, scroll, key);
+        loom_host_text_input(edit, rect, index);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(400.), px(800.)), window::screen_view);
+        let mut cx = VisualTestContext::from_window(handle.into(), &cx);
+        cx.run_until_parked();
+        check(&mut cx);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        reset();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_tap_on_a_field_asks_for_the_keyboard_until_the_field_is_left() {
+        use gpui::{PlatformInput, TouchEvent, TouchId, TouchPhase, VisualTestContext};
+        use std::time::Duration;
+
+        fn has_keyboard() -> bool {
+            NATIVE.with_borrow(|n| n.has_keyboard)
+        }
+        fn draw(cx: &mut VisualTestContext) -> bool {
+            cx.update(|window, cx| window.run_next_frame_callbacks(cx));
+            has_keyboard()
+        }
+        fn touch(y: f32, milliseconds: u64, cx: &mut VisualTestContext) -> bool {
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                let event = TouchEvent { id: TouchId(1), phase, position: point(px(100.), px(y)), ..Default::default() };
+                cx.update(|window, cx| window.dispatch_event(PlatformInput::Touch(event), cx));
+                cx.advance_clock(Duration::from_millis(milliseconds));
+                cx.run_until_parked();
+            }
+            draw(cx)
+        }
+        fn show(session: u32, secure: bool) {
+            loom_host_field(session, c"".into(), secure, 0, 0, NONE, NONE, 20., 20., 1., 16.);
+        }
+
+        with_window(|cx| {
+            show(1, false);
+            cx.simulate_click(point(px(100.), px(30.)), Default::default());
+            assert!(!draw(cx), "a mouse");
+            assert!(!touch(30., 500, cx), "a finger that opens the menu");
+            assert!(!touch(300., 0, cx), "a finger on another view");
+            assert!(touch(14., 0, cx), "a finger at the edge of the field");
+            loom_host_offer_field(1);
+            cx.update(attend);
+            assert!(!has_keyboard(), "the field is only offered now");
+            tapped(point(px(100.), px(30.)));
+            cx.update(|window, _| follow_tap(window));
+            assert!(!has_keyboard(), "a finger on an offered field");
+            show(2, true);
+            assert!(touch(30., 0, cx), "a password");
+            show(0, false);
+            cx.update(attend);
+            assert!(!has_keyboard(), "no field is left");
+        });
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_page_ends_above_the_keyboard_while_it_has_a_field() {
+        fn page(keyboard: f32, cx: &mut gpui::VisualTestContext) -> f32 {
+            cx.platform_window().simulate_visual_viewport_change(bounds(Point::default(), size(px(400.), px(800. - keyboard))));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            PAGE.get()
+        }
+
+        with_window(|cx| {
+            assert_eq!(page(300., cx), 800.);
+            loom_host_offer_field(1);
+            assert_eq!([300., 0., 800.].map(|keyboard| page(keyboard, cx)), [500., 800., 160.]);
+            wm::loom_host_limit_window(0, wm::LoomHostLimits { most_width: 600., ..Default::default() });
+            assert_eq!(page(300., cx), 800.);
+        });
     }
 
     #[test]
