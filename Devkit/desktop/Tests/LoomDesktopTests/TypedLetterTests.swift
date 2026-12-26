@@ -43,6 +43,7 @@ final class TypedLetterTests: XCTestCase {
 
     override func tearDown() {
         Desktop.leaveStage()
+        LoomTypesetEditor.pastesText = { nil }
         Screen.isWindowActive = loom_host_active
         (window, stage, view, heard) = (nil, nil, nil, [])
         super.tearDown()
@@ -254,6 +255,8 @@ final class TypedLetterTests: XCTestCase {
         for isEditable in [true, false] {
             leave(message) { editor.isEditable = isEditable }
             XCTAssertEqual(offered != nil, isEditable)
+            type("l")
+            XCTAssertEqual(window.focusTarget === message, isEditable)
         }
     }
 
@@ -338,6 +341,7 @@ final class TypedLetterTests: XCTestCase {
         XCTAssertTrue(stage.screen.showsMenu)
         XCTAssertFalse(stage.isTyping || stage.screen.editing)
         XCTAssertNil(offered)
+        XCTAssertFalse(stage.takesPaste() || stage.screen.editing)
     }
 
     func testAMovementOrAShortcutLeavesTheKeyboardWhereItIs() throws {
@@ -381,6 +385,24 @@ final class TypedLetterTests: XCTestCase {
         XCTAssertTrue(stage.screen.editing)
         XCTAssertEqual(query, "")
         XCTAssertEqual(heard, ["f"])
+    }
+
+    func testAPasteGoesToTheKeysOfTheWindowThenToTheTextOfThePage() throws {
+        let editor = LoomTypesetEditor(), message = try page("Rect().fillWidth().fillHeight()", at: 100)
+        editor.attach(to: message)
+        LoomTypesetEditor.pastesText = { "copied" }
+        for field in [searchInput(), message] as [LoomFocusTarget?] {
+            window.router.setResponder(with: self, priority: .low) { field }
+            XCTAssertFalse(stage.takesPaste())
+            XCTAssertTrue(stage.screen.editing)
+        }
+        for isTaken in [false, true] {
+            window.router.setKey(9, with: self, priority: .low, modifiers: .command) { _ in isTaken ? .invoked : .rejected }
+            leaveTheField()
+            XCTAssertTrue(stage.takesPaste())
+            XCTAssertEqual(editor.string, "copied")
+            XCTAssertTrue(window.focusTarget === (isTaken ? nil : message))
+        }
     }
 }
 #endif

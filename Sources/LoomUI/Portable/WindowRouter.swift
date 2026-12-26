@@ -32,7 +32,7 @@ extension LoomViewWindow: LoomRoutedWindow {
         for target in router.responderTargets(for: event) {
             guard let target = target(), target !== focusTarget else { return }
             if let view = (target as? LoomViewInput)?.view ?? target as? LoomHostView, view.window !== self { continue }
-            makeFirstResponder(target)
+            if ((target as? LoomView)?.documentTextInput as? LoomTextEditor)?.isEditable != false { makeFirstResponder(target) }
             return
         }
     }

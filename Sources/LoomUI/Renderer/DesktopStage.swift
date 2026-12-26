@@ -1144,7 +1144,12 @@ public final class DesktopStage: LoomWindowSystem {
     public var isTyping: Bool { editing != nil }
     public var takesTyping: Bool { isTyping && RenderWindows.current.screen?.showsMenu != true }
 
-    public func takesPaste() -> Bool { takesTyping && editing?.input.performCommand("paste:") == true }
+    public func takesPaste() -> Bool {
+        guard RenderWindows.current.screen?.showsMenu != true else { return false }
+        if takesKey("v", modifiers: 16) { return true }
+        if !holdsText { window.applyResponder(for: nil) }
+        return editing?.input.performCommand("paste:") == true
+    }
 
     public func openFocusedMenu() -> Bool {
         guard takesTyping, let (view, input) = editing, let opens = view.onHostSecondaryPointer else { return false }
