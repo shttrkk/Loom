@@ -443,6 +443,22 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(drawn, "one twso")
     }
 
+    func testTheCaretStaysInSightForAWholeIntervalAfterEveryKey() throws {
+        editor.insert("ab", replacing: NSRange(location: NSNotFound, length: 0))
+        editor.blinkCaret()
+        editor.caretBlinkInterval = 60
+        let timer = try XCTUnwrap(editor.blinkTimer)
+        for _ in 0 ..< 2 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            XCTAssertEqual(shapes.count, 1)
+            editor.blinkCaret()
+            timer.fireDate = Date(timeIntervalSinceNow: 1)
+            key("left")
+            XCTAssertTrue(editor.blinkTimer === timer)
+            XCTAssertGreaterThan(timer.fireDate.timeIntervalSinceNow, 50)
+        }
+    }
+
     func testAScrolledEditorShowsTheLinesInSight() {
         editor.scrollsWithinBounds = true
         editor.setAttributedText(NSAttributedString(string: (0..<40).map { "line \($0)" }.joined(separator: "\n"), attributes: editor.typingAttributes))

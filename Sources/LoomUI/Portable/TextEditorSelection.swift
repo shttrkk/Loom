@@ -5,7 +5,7 @@ import LoomGeometry
 extension LoomTextEditor {
     public func select(_ range: NSRange) {
         unmark()
-        setSelection(clamp(range), user: true)
+        setSelection(clamp(range), user: true, isBackward: range == backward)
     }
 
     public var caretIsUpstream: Bool { isUpstream(at: head) }
@@ -143,12 +143,11 @@ extension LoomTextEditor {
         selectionDidChange()
     }
 
-    func setSelection(_ range: NSRange, user: Bool) {
+    func setSelection(_ range: NSRange, user: Bool, isBackward: Bool = false) {
         upstreamIndex = nil
         pendingUpstream = false
         let current = selection
-        anchor = range.location
-        head = NSMaxRange(range)
+        (anchor, head) = isBackward ? (NSMaxRange(range), range.location) : (range.location, NSMaxRange(range))
         if user { applySelectionFilter(from: current) }
         verticalGoal = nil
         if user {

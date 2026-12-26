@@ -41,7 +41,7 @@ public class LoomTextEditor: NSObject {
     public var isEditable = true { didSet { refresh() } }
     public var allowsRichPaste = false
     public var caretWidth: CGFloat = 1 { didSet { refresh() } }
-    public var caretBlinkInterval: TimeInterval = 0.5 { didSet { restartBlink() } }
+    public var caretBlinkInterval: TimeInterval = 0.5 { didSet { restartBlink(); publishPaint() } }
 
     public var shouldChangeText: ((NSRange, NSAttributedString) -> Bool)?
     public var onTextChange: (() -> Void)?
@@ -86,6 +86,7 @@ public class LoomTextEditor: NSObject {
     let history: TextEditorHistory
     var anchor = 0
     var head = 0
+    var backward: NSRange?
     var verticalGoal: CGPoint?
     var openGroup: EditKind?
     var lastEditLocation: Int?
@@ -528,8 +529,12 @@ public class LoomTextEditor: NSObject {
     }
 
     func selectionDidChange() {
+        backward = head < anchor ? selection : nil
         if recheckSkippedWord() { needsFullRedraw = true }
-        if blinkTimer != nil { restartBlink() }
+        if let blinkTimer {
+            caretVisible = true
+            blinkTimer.fireDate = Date(timeIntervalSinceNow: caretBlinkInterval)
+        }
         refreshSelection()
         onSelectionChange?()
         guard viewport != nil else { return }

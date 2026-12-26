@@ -82,6 +82,19 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.selection, NSRange(0, 10))
     }
 
+    func testASelectionKeepsItsDirectionWhenTheAppRestylesTheText() {
+        let editor = GridEditor("one two three")
+        for (actions, range) in [(["moveWordLeftAndModifySelection:"], NSRange(4, 9)),
+                                 (["moveLeft:", "moveToEndOfDocumentAndModifySelection:"], NSRange(4, 4))] {
+            actions.forEach { editor.send($0) }
+            let selection = editor.selection
+            editor.grid.setText(editor.attributedText)
+            editor.select(selection)
+            editor.send("moveWordLeftAndModifySelection:")
+            XCTAssertEqual(editor.selection, range)
+        }
+    }
+
     func testVerticalMovementKeepsTheColumn() {
         let editor = GridEditor("abcdef\nab\nabcdef")
         editor.select(NSRange(4))
