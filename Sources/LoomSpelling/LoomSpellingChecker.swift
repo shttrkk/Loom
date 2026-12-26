@@ -42,6 +42,13 @@ public final class LoomSpellingChecker {
         }
     }
 
+    public func marks(among words: [LoomSpellingWord]) -> [Range<Int>] {
+        words.flatMap { word -> [Range<Int>] in
+            let wrong = misspellings(among: [word])
+            return served.contains(word.script) && service?.marksWords == false ? [] : wrong
+        }
+    }
+
     public func suggestions(for word: String, limit: Int = 8) -> [String] { finder(word, limit)() }
 
     public func suggestions(for word: String, limit: Int = 8, isWanted: @escaping @Sendable () -> Bool = { true }, done: @escaping ([String]) -> Void) {

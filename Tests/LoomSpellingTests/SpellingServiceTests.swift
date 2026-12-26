@@ -1,16 +1,20 @@
 @testable import LoomSpelling
 import XCTest
 
-private final class Service: LoomSpellingService {
+final class Service: LoomSpellingService {
     var onNews: ((LoomSpellingNews) -> Void)?
+    var marksWords = true
+    var guesses: [String]?
     var asked: [String] = []
+    var searched: [String] = []
     var learned: [String] = []
     var keeps = true
 
     func check(_ word: String, _ script: LoomSpellingScript) { asked.append(word) }
 
     func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([String]) -> Void) {
-        done(["\(word) \(script) \(limit) \(isWanted())"])
+        searched.append(word)
+        done(guesses ?? ["\(word) \(script) \(limit) \(isWanted())"])
     }
 
     func learn(_ word: String, _ script: LoomSpellingScript, done: @escaping (Bool) -> Void) {
@@ -108,6 +112,9 @@ final class SpellingServiceTests: XCTestCase {
         _ = checker.misspellings(in: "γεια hello")
         _ = checker.misspellings(in: "γεια")
         XCTAssertEqual(service.asked, ["hello"])
+        service.marksWords = false
+        service.answer(wrong: ["hello"])
+        XCTAssertEqual(checker.marks(among: LoomSpellingWord.words(in: "γεια hello")), [0..<4])
     }
 
     func testIgnoredAndLearnedWordsOfAService() {

@@ -81,7 +81,7 @@ final class TypedLetterTests: XCTestCase {
         draw()
     }
 
-    private func type(_ text: String) { text.forEach { typeText(0, session: 0, text: String($0)) } }
+    private func type(_ text: String) { typeText(0, session: 0, text: text) }
     private var query: String? { view.runtime.value(of: "query")?.asString }
 
     func testALetterThatOpensASearchStandsInIt() {
@@ -103,13 +103,13 @@ final class TypedLetterTests: XCTestCase {
 
     func testLettersOfEveryAlphabetReachTheKeysOfTheWindow() {
         onLetterSearch()
-        for letter in ["п", "é", "ł", "ش", "語"] {
+        for letter in ["п", "é", "ł", "ش", "語", "e\u{301}"] {
             view.runtime.set("query", .string(""))
             leaveTheField()
             type(letter)
             XCTAssertEqual(query, letter)
         }
-        XCTAssertEqual(heard, ["п", "é", "ł", "ش", "語"])
+        XCTAssertEqual(heard, ["п", "é", "ł", "ش", "語", "e\u{301}"])
     }
 
     func testSignsAndDigitsOfEveryAlphabetReachTheKeysOfTheWindow() {
@@ -174,7 +174,7 @@ final class TypedLetterTests: XCTestCase {
     func testALetterReturnsTheKeyboardToTheFieldOfThePage() {
         let field = searchInput()
         window.router.setResponder(with: self, priority: .low, ignoring: LoomWindowRouter.movementKeys) { field }
-        for text in ["so", "@ada", ":)"] {
+        for text in ["so", "@ada", ":)", "'q"] {
             view.runtime.set("query", .string(""))
             leaveTheField()
             type(text)

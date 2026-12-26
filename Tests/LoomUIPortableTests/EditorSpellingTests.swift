@@ -10,9 +10,11 @@ import XCTest
 final class EditorSpellingTests: XCTestCase {
     private final class Service: LoomSpellingService {
         var onNews: ((LoomSpellingNews) -> Void)?
+        var marksWords = true
+        var guesses: [String] = []
         var asked: [String] = []
         func check(_ word: String, _ script: LoomSpellingScript) { asked.append(word) }
-        func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([String]) -> Void) { done([]) }
+        func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([String]) -> Void) { done(guesses) }
         func learn(_ word: String, _ script: LoomSpellingScript, done: @escaping (Bool) -> Void) { done(true) }
     }
 
@@ -364,13 +366,8 @@ final class EditorSpellingTests: XCTestCase {
     }
 
     func testAWordWaitsForTheAnswerOfTheSystem() {
-        final class Late: LoomSpellingService {
-            var onNews: ((LoomSpellingNews) -> Void)?
-            func check(_ word: String, _ script: LoomSpellingScript) {}
-            func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([String]) -> Void) { done(["the"]) }
-            func learn(_ word: String, _ script: LoomSpellingScript, done: @escaping (Bool) -> Void) { done(true) }
-        }
-        let service = Late()
+        let service = Service()
+        service.guesses = ["the"]
         correcting { use(LoomSpellingChecker(service: service) { _, done in done([]) }) }
         editor.isContinuousSpellCheckingEnabled = false
         type("teh wo")
@@ -385,6 +382,19 @@ final class EditorSpellingTests: XCTestCase {
         (0..<3).forEach { _ in _ = editor.performCommand("deleteBackward:") }
         service.onNews?(.checked(right: [], wrong: ["thee"]))
         XCTAssertEqual(editor.string, "the wo the wo th")
+    }
+
+    func testAWordIsCorrectedWhereTheSystemMarksNone() {
+        let service = Service()
+        (service.marksWords, service.guesses) = (false, ["the"])
+        correcting { use(LoomSpellingChecker(service: service) { _, done in done([]) }) }
+        type("wrold teh wo")
+        service.onNews?(.checked(right: [], wrong: ["wrold", "teh"]))
+        XCTAssertEqual(editor.string, "wrold the wo")
+        XCTAssertEqual(marked(editor), [])
+        service.marksWords = true
+        LoomTypesetEditor.checkSpellingAgain()
+        XCTAssertEqual(marked(editor), ["wrold"])
     }
 
     func testTheHostCanRefuseACorrection() {

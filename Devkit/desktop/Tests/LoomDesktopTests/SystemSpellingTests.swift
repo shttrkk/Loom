@@ -9,6 +9,7 @@ private final class Fake {
     var supported = ["en-CA", "en-US", "ru-MO", "ru-RU", "uk-UA"]
     var right: [String: Set<String>] = ["en-US": ["hello", "world", "well", "the", "HELLO"], "ru-RU": ["привет", "мир"], "uk-UA": ["привіт", "мир"]]
     var guesses: [String: [String]] = [:]
+    var marksWords = true
     var fails = false
     var keeps = true
     var checks: [([String], [String])] = []
@@ -22,6 +23,7 @@ private final class Fake {
                 self.reads += 1
                 return self.supported
             },
+            marksWords: { self.marksWords },
             mistakes: { languages, words in
                 self.checks.append((languages, words))
                 return self.fails ? nil : words.map { word in !languages.contains { self.right[$0]?.contains(word) == true } }
@@ -67,14 +69,7 @@ private final class Turns {
     }
 }
 
-final class SystemSpellingTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 560)
-
-    override func tearDown() {
-        Screen.speller = nil
-        super.tearDown()
-    }
-
+final class SystemSpellingTests: SpellingFieldTestCase {
     private func make(_ fake: Fake, _ turns: Turns, _ environment: [String: String] = [:]) -> (SystemSpelling, LoomSpellingChecker) {
         let service = SystemSpelling(fake.host, turns: turns.turns, environment: environment)
         return (service, LoomSpellingChecker(service: service) { _, done in done([]) })
@@ -326,72 +321,62 @@ final class SystemSpellingTests: XCTestCase {
     #endif
 
     func testAFieldMarksAndCorrectsAndASecretOneAsksNothing() throws {
-        prepareDesktopText()
         let fake = Fake(), turns = Turns(), (_, checker) = make(fake, turns)
         fake.guesses = ["en-US": ["world"], "ru-RU": ["привет"]]
-        Screen.speller = checker
-        let source = "state text = \"\"\nstate word = \"\"\nVStack { TextField(\"Message\", text: $text).id(\"name\").lineLimit(5).frame(width: 400, height: 90); TextField(\"Password\", text: $word).id(\"secret\").lineLimit(5).secure() }"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        func draw() { screen.frame(size, scale: 1, time: 0) }
-        draw()
+        let (screen, _) = try open(speller: checker, other: "TextField(\"Password\").id(\"secret\").lineLimit(5).secure()")
         XCTAssertTrue(screen.focus(on: "secret"))
-        draw()
+        draw(screen)
         screen.paste("hunter wrold ")
-        for _ in 0..<4 { draw() }
+        for _ in 0..<4 { draw(screen) }
         turns.settle()
         XCTAssertEqual(fake.checks.count, 0)
         XCTAssertTrue(screen.focus(on: "name"))
-        draw()
+        draw(screen)
         let field = try XCTUnwrap(screen.painter.field)
         screen.paste("👍🏽 wrold, превет hello ")
-        draw()
+        draw(screen)
         XCTAssertEqual(field.spelling.marks, [])
         turns.settle()
-        draw()
+        draw(screen)
         XCTAssertEqual(field.spelling.marks, [5..<10, 12..<18])
         XCTAssertFalse(fake.checks.contains { $0.1.contains("hunter") })
         let caret = try XCTUnwrap(screen.caret(field.session, 7..<7)), p = CGPoint(x: caret.minX + 1, y: caret.midY)
         screen.click(p, button: 1)
         turns.finish()
-        draw()
+        draw(screen)
         XCTAssertEqual(screen.openMenu?.rows.first?.command, .guess("world"))
         screen.choose(.guess("world"))
-        draw()
+        draw(screen)
         XCTAssertEqual(field.edit.text, "👍🏽 world, превет hello ")
         turns.settle()
-        draw()
+        draw(screen)
         XCTAssertEqual(field.spelling.marks, [12..<18])
+        fake.marksWords = false
+        turns.time += SystemSpelling.languagesLast
+        _ = checker.misspellings(in: "well")
+        for _ in 0..<2 {
+            turns.settle()
+            draw(screen)
+        }
+        XCTAssertEqual(field.spelling.marks, [])
+        XCTAssertEqual(marked(checker, field.edit.text), ["превет"])
     }
 
     func testAnAnswerThatComesWhileTheNextWordIsTypedLeavesThatWordAlone() throws {
-        prepareDesktopText()
-        let fake = Fake(), turns = Turns(), (_, checker) = make(fake, turns)
-        Screen.speller = checker
-        let screen = try Screen(document: LoomCompiler.compile("state text = \"\"\nTextField(\"Message\", text: $text).id(\"name\").lineLimit(5).frame(width: 400, height: 90)"), title: "", size: size, state: [:])
-        func draw() { screen.frame(size, scale: 1, time: 0) }
-        draw()
-        XCTAssertTrue(screen.focus(on: "name"))
-        draw()
-        let field = try XCTUnwrap(screen.painter.field)
-        func type(_ text: String) {
-            for letter in text {
-                screen.edit(0, session: field.session, range: nil, text: String(letter), selected: nil)
-                draw()
-            }
-        }
-        type("wrold teh")
+        let fake = Fake(), turns = Turns(), (_, checker) = make(fake, turns), (screen, field) = try open(speller: checker)
+        type("wrold teh", screen, field)
         turns.settle()
-        draw()
+        draw(screen)
         XCTAssertEqual(field.spelling.marks, [0..<5])
         XCTAssertFalse(fake.checks.contains { $0.1.contains("teh") })
-        type(" ")
+        type(" ", screen, field)
         turns.settle()
-        draw()
+        draw(screen)
         XCTAssertEqual(field.spelling.marks, [0..<5, 6..<9])
         let revision = checker.revision
         for _ in 0..<5 {
             turns.settle()
-            draw()
+            draw(screen)
         }
         XCTAssertEqual(checker.revision, revision)
         XCTAssertTrue(turns.timers.isEmpty)
@@ -399,40 +384,26 @@ final class SystemSpellingTests: XCTestCase {
     }
 
     func testTypingTabAndALongTextDoNotWaitForACheckerThatHangs() throws {
-        prepareDesktopText()
         let entered = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0), returned = DispatchSemaphore(value: 0)
-        let host = SpellingHost(preferred: { ["en-US"] }, supported: { ["en-US"] }, mistakes: { _, words in
+        let host = SpellingHost(preferred: { ["en-US"] }, supported: { ["en-US"] }, marksWords: { true }, mistakes: { _, words in
             entered.signal()
             released.wait()
             returned.signal()
             return words.map { $0 != "hello" }
         }, suggestions: { _, _, _ in [] }, learn: { _, _ in false })
-        let service = SystemSpelling(host), checker = LoomSpellingChecker(service: service) { _, done in done([]) }
-        Screen.speller = checker
-        let screen = try Screen(document: LoomCompiler.compile("state text = \"\"\nVStack { TextField(\"Message\", text: $text).id(\"name\").lineLimit(5).frame(width: 400, height: 90); TextField(\"Other\").id(\"other\") }"), title: "", size: size, state: [:])
-        func draw() { screen.frame(size, scale: 1, time: 0) }
-        draw()
-        XCTAssertTrue(screen.focus(on: "name"))
-        draw()
-        let field = try XCTUnwrap(screen.painter.field)
-        for letter in "wrold hello " {
-            screen.edit(0, session: field.session, range: nil, text: String(letter), selected: nil)
-            draw()
-        }
+        let service = SystemSpelling(host), checker = LoomSpellingChecker(service: service) { _, done in done([]) }, (screen, field) = try open(speller: checker)
+        type("wrold hello ", screen, field)
         let started = expectation(description: "started")
         DispatchQueue.global().async {
             entered.wait()
             started.fulfill()
         }
         wait(for: [started], timeout: 20)
-        for letter in "teh " {
-            screen.edit(0, session: field.session, range: nil, text: String(letter), selected: nil)
-            draw()
-        }
+        type("teh ", screen, field)
         screen.paste(String(repeating: "hello wrold ", count: 2_000))
-        for _ in 0..<60 { draw() }
+        for _ in 0..<60 { draw(screen) }
         screen.key("tab", modifiers: 0)
-        draw()
+        draw(screen)
         XCTAssertNotEqual(screen.painter.field?.session, field.session)
         XCTAssertEqual(returned.wait(timeout: .now()), .timedOut)
         XCTAssertEqual(checker.misspellings(in: "wrold"), [])

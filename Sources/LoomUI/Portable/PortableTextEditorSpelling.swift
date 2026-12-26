@@ -20,7 +20,7 @@ extension LoomTypesetEditor {
         guard let speller = Self.speller else { return [] }
         let words = LoomSpellingWord.words(in: characters.substring(with: range))
         let typed = caret.flatMap { LoomSpellingWord.typed(at: $0 - range.location, in: words) }
-        let wrong = speller.misspellings(among: words.filter { $0 != typed }) + (typed.map { [$0.range] } ?? [])
+        let wrong = speller.marks(among: words.filter { $0 != typed }) + (typed.map { [$0.range] } ?? [])
         return wrong.map { NSRange(location: range.location + $0.lowerBound, length: $0.count) }
     }
 

@@ -504,7 +504,7 @@ beleive: believe, believed, believer, believes, beehive
 
 Links, addresses, paths, names with `@`, tags, more than 256 letters without a space, words with digits and capital abbreviations of up to five letters are not checked, and neither are secure and secret fields. `--shot` marks words only when `DICPATH` is set (on Windows, a folder without dictionaries there makes it ask Windows), `--fixture` and `--bench` never do. `Desktop.installSpeller` gives a `LoomSpellingChecker` to the fields and to the `LoomTypesetEditor` of a host, which marks words when its `isContinuousSpellCheckingEnabled` is on. Without one nothing is checked.
 
-Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check and no automatic correction.
+Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check. Only a `LoomTypesetEditor` corrects words by itself, when its `isAutomaticSpellingCorrectionEnabled` is on.
 
 ### The spell checker of Windows
 
@@ -513,7 +513,7 @@ On Windows a field asks the spell checker that Windows has for every program (`I
 - **Dictionaries first.** A dictionary in `DICPATH` that fits the script wins over Windows, because someone has put it there on purpose. The other scripts still go to Windows.
 - **Learn Spelling** adds the word to the user's dictionary of Windows, in the first of the languages of its script. All programs that use this spell checker know it from then on. If Windows can't add it, it goes to `spelling.txt`. **Ignore Spelling** stays in LoomDesktop and never reaches Windows.
 - **Nothing waits.** Words count as right until Windows answers. New words are collected for 40 ms and asked together in the background, at most 256 at a time. The answers of a text that is still being checked arrive together at its end. Corrections that take longer than 4 seconds are left out, and the menu opens without them.
-- **Languages and settings.** They are read again with the first new word after a minute, and if they have changed, the texts are checked again. When "Highlight misspelled words" is off in the typing settings of Windows, nothing is marked.
+- **Languages and settings.** They are read again with the first new word after a minute, and if they have changed, the texts are checked again. When "Highlight misspelled words" is off in the typing settings of Windows, the words that Windows checks are not marked. An editor that corrects words by itself still does.
 - **Failures.** All calls into the spell checker run on one thread, `loom-spelling`, which ends after a minute without work and frees the dictionaries. If a call fails, the checker is opened once more. If it doesn't return within 5 seconds, the thread is left behind and the next question starts another. With three threads left behind, no more are started. After a failure Windows is not asked for 30 seconds, and the words are asked again when their text is checked the next time.
 
 `windows_shell/src/spelling.rs` calls Windows, `SystemSpelling.swift` collects the words, and `LoomSpellingService` in `LoomSpelling` is the protocol between them. `cargo test -p loom_win32_shell spelling -- --include-ignored` in `Devkit/gpui` also asks the real spell checker, in English. With `LOOM_SPELLING_SMOKE` set, `SystemSpellingTests` do the same through the whole path. Neither adds a word to the user's dictionary.

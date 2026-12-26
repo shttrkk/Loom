@@ -698,6 +698,7 @@ static inline LoomRecorded loom_microphone_copy(uint32_t id, int16_t *_Nonnull d
 }
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomSpellingText;
 typedef struct { bool *_Nonnull data; size_t length; } LoomSpellingMarks;
+bool loom_spelling_marks_words(void);
 size_t loom_spelling_languages(bool preferred_ones, LoomSpellingText text);
 bool loom_spelling_check(const char *_Nonnull languages, const char *_Nonnull words, LoomSpellingMarks wrong);
 size_t loom_spelling_guess(const char *_Nonnull language, const char *_Nonnull word, size_t limit, LoomSpellingText text);

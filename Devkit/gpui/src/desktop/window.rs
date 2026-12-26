@@ -2731,6 +2731,8 @@ mod tests {
             cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)).unwrap();
             TYPED.take()
         };
+        field::paste("copied");
+        assert!(TYPED.take().is_empty(), "a paste without a field is not typed");
         assert_eq!(press("/", Some("/"), Modifiers::default()), [(0, 0)]);
         assert_eq!(press("/", Some("?"), Modifiers::shift()), [(0, 0)]);
         assert_eq!(press("d", Some("d"), Modifiers::default()), [(0, 0)]);

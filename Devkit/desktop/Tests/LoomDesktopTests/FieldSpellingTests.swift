@@ -5,8 +5,8 @@ import LoomCore
 import LoomSpelling
 import XCTest
 
-final class FieldSpellingTests: DesktopTextTestCase {
-    private var width: CGFloat = 400
+class SpellingFieldTestCase: DesktopTextTestCase {
+    var width: CGFloat = 400
     override var size: CGSize { CGSize(width: width, height: 560) }
 
     override func tearDown() {
@@ -14,7 +14,7 @@ final class FieldSpellingTests: DesktopTextTestCase {
         super.tearDown()
     }
 
-    private func checker(work: @escaping LoomSpellingChecker.Work = { find, done in done(find()) }, _ asked: @escaping () -> Void = {}) throws -> LoomSpellingChecker {
+    func checker(work: @escaping LoomSpellingChecker.Work = { find, done in done(find()) }, _ asked: @escaping () -> Void = {}) throws -> LoomSpellingChecker {
         let words = try XCTUnwrap(LoomSpellingDictionary(affixes: Array("SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n".utf8), words: Array("3\nhello\nworld/S\nthe\n".utf8)))
         return LoomSpellingChecker(work: work) { script, done in
             asked()
@@ -22,9 +22,9 @@ final class FieldSpellingTests: DesktopTextTestCase {
         }
     }
 
-    private func open(_ modifiers: String = ".lineLimit(5)", speller: LoomSpellingChecker? = nil, width: String = "width: 400, ") throws -> (Screen, Field) {
+    func open(_ modifiers: String = ".lineLimit(5)", speller: LoomSpellingChecker? = nil, width: String = "width: 400, ", other: String = "TextField(\"Other\").id(\"other\")") throws -> (Screen, Field) {
         Screen.speller = try speller ?? checker()
-        let source = "state text = \"\"\nVStack { TextField(\"Message\", text: $text).id(\"name\")\(modifiers).frame(\(width)height: 90); TextField(\"Other\").id(\"other\") }"
+        let source = "state text = \"\"\nVStack { TextField(\"Message\", text: $text).id(\"name\")\(modifiers).frame(\(width)height: 90); \(other) }"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
         draw(screen)
         XCTAssertTrue(screen.focus(on: "name"))
@@ -32,15 +32,17 @@ final class FieldSpellingTests: DesktopTextTestCase {
         return (screen, try XCTUnwrap(screen.painter.field))
     }
 
-    private func draw(_ screen: Screen) { screen.frame(size, scale: 1, time: 0) }
+    func draw(_ screen: Screen) { screen.frame(size, scale: 1, time: 0) }
 
-    private func type(_ text: String, _ screen: Screen, _ field: Field) {
+    func type(_ text: String, _ screen: Screen, _ field: Field) {
         for letter in text {
             screen.edit(0, session: field.session, range: nil, text: String(letter), selected: nil)
             draw(screen)
         }
     }
+}
 
+final class FieldSpellingTests: SpellingFieldTestCase {
     private func menu(_ screen: Screen, _ field: Field, at offset: Int) throws -> EditMenu {
         let caret = try XCTUnwrap(screen.caret(field.session, offset..<offset))
         let p = CGPoint(x: caret.minX + 1, y: caret.midY)

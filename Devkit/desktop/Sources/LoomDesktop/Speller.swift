@@ -7,15 +7,7 @@ import LoomSpelling
 enum Speller {
     static let mostLanguages = 3
 
-    static var system: SpellingHost? {
-        #if os(Windows)
-        return .windows
-        #else
-        return nil
-        #endif
-    }
-
-    static func check(_ text: String, environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, system: SpellingHost? = system) throws -> [String] {
+    static func check(_ text: String, environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, system: SpellingHost? = .windows) throws -> [String] {
         guard !LoomSpellingWord.words(in: text).isEmpty else { return [] }
         let folders = folders(environment, home: home), files = dictionaries(in: folders), languages = languages(environment)
         let service = system.map { SystemSpelling($0, turns: .atOnce, environment: environment) }
@@ -47,7 +39,7 @@ enum Speller {
         }
     }
 
-    static func make(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, inBackground: Bool = true, system: SpellingHost? = system) -> LoomSpellingChecker {
+    static func make(environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, inBackground: Bool = true, system: SpellingHost? = .windows) -> LoomSpellingChecker {
         let personal = personalFile(environment, home: home)
         let learned = (try? Data(contentsOf: personal)).map { String(decoding: $0, as: UTF8.self) }?.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces.union(["\u{FEFF}"])) } ?? []
         func load(_ script: LoomSpellingScript) -> [LoomSpellingDictionary] {

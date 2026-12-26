@@ -14,7 +14,8 @@ fn preferred() -> Vec<String> {
     GlobalizationPreferences::Languages().map(|names| names.into_iter().map(|name| name.to_string()).collect()).unwrap_or_default()
 }
 
-fn marks_words() -> bool {
+#[ffi_export]
+pub fn loom_spelling_marks_words() -> bool {
     CURRENT_USER.open(SETTINGS).and_then(|settings| settings.get_u32("EnableSpellchecking")).map_or(true, |on| on != 0)
 }
 
@@ -35,13 +36,7 @@ fn write(lines: &[String], text: &mut [u8]) -> usize {
 
 #[ffi_export]
 pub fn loom_spelling_languages(preferred_ones: bool, mut text: c_slice::Mut<'_, u8>) -> usize {
-    let names = if preferred_ones {
-        preferred()
-    } else if marks_words() {
-        DESK.languages()
-    } else {
-        Vec::new()
-    };
+    let names = if preferred_ones { preferred() } else { DESK.languages() };
     write(&names, &mut text)
 }
 

@@ -85,7 +85,7 @@ struct FieldSpelling {
         var found: [Range<Int>] = []
         let start = DispatchTime.now().uptimeNanoseconds
         for word in words where word != typed {
-            found += checker.misspellings(among: [word])
+            found += checker.marks(among: [word])
             guard DispatchTime.now().uptimeNanoseconds - start > Self.longestTurn, word.range.upperBound < range.upperBound else { continue }
             range = range.lowerBound..<word.range.upperBound
             break

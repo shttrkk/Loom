@@ -7,6 +7,7 @@ import LoomSpelling
 struct SpellingHost {
     var preferred: () -> [String]
     var supported: () -> [String]
+    var marksWords: () -> Bool
     var mistakes: (_ languages: [String], _ words: [String]) -> [Bool]?
     var suggestions: (_ language: String, _ word: String, _ limit: Int) -> [String]
     var learn: (_ language: String, _ word: String) -> Bool
@@ -41,10 +42,10 @@ final class SystemSpelling: LoomSpellingService {
     private typealias Word = (text: String, script: LoomSpellingScript)
 
     struct Languages: Equatable {
-        let own: [String], supported: [String]
+        let own: [String], supported: [String], marksWords: Bool
 
         init(_ host: SpellingHost, _ environment: [String: String]) {
-            supported = host.supported()
+            (supported, marksWords) = (host.supported(), host.marksWords())
             own = supported.isEmpty ? [] : Speller.languages(environment, system: host.preferred())
         }
 
@@ -57,6 +58,7 @@ final class SystemSpelling: LoomSpellingService {
     var onNews: ((LoomSpellingNews) -> Void)?
     private(set) var languages: Languages?
     var hasFailed: Bool { failedAt > -.infinity }
+    var marksWords: Bool { languages?.marksWords != false }
     private let host: SpellingHost
     private let turns: SpellingTurns
     private let environment: [String: String]
@@ -170,6 +172,7 @@ extension SpellingHost {
     static let windows = SpellingHost(
         preferred: { read(8_192) { loom_spelling_languages_read(true, &$0, $0.count) } },
         supported: { read(8_192) { loom_spelling_languages_read(false, &$0, $0.count) } },
+        marksWords: { loom_spelling_marks_words() },
         mistakes: { languages, words in
             var wrong = [Bool](repeating: false, count: words.count)
             return loom_spelling_check_words(languages.joined(separator: "\n"), words.joined(separator: "\n"), &wrong, wrong.count) ? wrong : nil
@@ -183,5 +186,7 @@ extension SpellingHost {
         return String(decoding: text.prefix(length), as: UTF8.self).split(separator: "\n").map(String.init)
     }
 }
+#else
+extension SpellingHost { static let windows: SpellingHost? = nil }
 #endif
 #endif
