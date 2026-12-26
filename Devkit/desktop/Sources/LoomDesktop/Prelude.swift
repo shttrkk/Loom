@@ -222,13 +222,13 @@ struct Prelude {
         if registry.function("ui.shake", kind: .action) != nil {
             registry.implementAction("ui.shake") { arguments, call in
                 guard let id = arguments.first?.asString else { return }
-                (call.renderer as? Screen)?.wantShake(id, silent: arguments.count > 1 && arguments[1].isTruthy)
+                (call.renderer as? Screen)?.wantShake(id, whole: false, silent: arguments.count > 1 && arguments[1].isTruthy)
             }
         }
         if registry.function("ui.shakeWhole", kind: .action) != nil {
             registry.implementAction("ui.shakeWhole") { arguments, call in
                 guard let id = arguments.first?.asString else { return }
-                (call.renderer as? Screen)?.wantShakeWhole(id, silent: false)
+                (call.renderer as? Screen)?.wantShake(id, whole: true, silent: false)
             }
         }
         if registry.function("ui.unfocus", kind: .action) != nil {

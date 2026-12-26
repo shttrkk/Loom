@@ -168,6 +168,33 @@ final class ShakeTests: XCTestCase {
         XCTAssertTrue(screen.painter.shakes.isEmpty)
     }
 
+    func testTheTextOfARejectedFieldGivesWayToTheNextTry() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            TextField("New").secretField("new")
+            TextField("Again").secretField("again")
+            TextField("Closed").secretField("closed").disabled(true)
+            TextField("Name").id("name")
+        }
+        """)
+        func shake(_ ids: String..., silent: Bool = false) -> Field? {
+            for id in ids { screen.wantShake(id, whole: false, silent: silent) }
+            screen.frame(size, scale: 1, time: 1)
+            return screen.painter.field
+        }
+        ["new", "again", "name"].forEach { screen.setText($0, "9999") }
+        XCTAssertNil(shake("new", silent: true))
+        XCTAssertNil(shake("name"))
+        for (first, last) in [("new", "again"), ("again", "new")] {
+            let field = shake(first, last)
+            XCTAssertEqual(field?.element?.style.secretField, last)
+            XCTAssertEqual(field?.edit.selection, 0..<4)
+        }
+        XCTAssertTrue(screen.focus(on: "name"))
+        XCTAssertEqual(shake("name", silent: true)?.edit.selection, 4..<4)
+        XCTAssertEqual(shake("closed", "name")?.edit.selection, 0..<4)
+    }
+
     func testShakeResolvesWrappedAndSecretFields() throws {
         let screen = try open("""
         VStack(spacing: 0) {
