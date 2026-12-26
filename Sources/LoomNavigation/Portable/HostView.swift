@@ -104,6 +104,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public static let didMoveToWindowNotification = Notification.Name("LoomHostViewDidMoveToWindow")
     public static let boundsDidChangeNotification = Notification.Name("NSViewBoundsDidChangeNotification")
     public var isEventLess = false
+    public var coversPanes = false
     public var hostIdentifier: String?
     public var identifier: Identifier? {
         get { hostIdentifier.map(Identifier.init(rawValue:)) }
@@ -257,20 +258,19 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     open func frameSizeDidChange(from previous: CGSize) {
         sizeChanged?(previous)
         if autoresizesSubviews {
-            for view in subviews { view.resize(by: CGSize(width: frame.width - previous.width, height: frame.height - previous.height)) }
+            let change = CGSize(width: frame.width - previous.width, height: frame.height - previous.height)
+            for view in subviews { view.frame = Self.resized(view.frame, by: change, view.autoresizingMask, across: [.minXMargin, .width, .maxXMargin], down: [.minYMargin, .height, .maxYMargin]) }
         }
         NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
     }
 
-    private func resize(by change: CGSize) {
-        func share(_ change: CGFloat, _ before: AutoresizingMask, _ size: AutoresizingMask, _ after: AutoresizingMask) -> (origin: CGFloat, size: CGFloat) {
-            let flexible = [before, size, after].filter(autoresizingMask.contains).count
-            guard flexible > 0 else { return (0, 0) }
-            let part = change / CGFloat(flexible)
-            return (autoresizingMask.contains(before) ? part : 0, autoresizingMask.contains(size) ? part : 0)
+    package static func resized<Mask: OptionSet>(_ frame: CGRect, by change: CGSize, _ mask: Mask, across: [Mask], down: [Mask]) -> CGRect where Mask.Element == Mask {
+        func shares(of change: CGFloat, _ sides: [Mask]) -> [CGFloat] {
+            let flexible = sides.filter(mask.contains).count
+            return sides.map { mask.contains($0) ? change / CGFloat(flexible) : 0 }
         }
-        let across = share(change.width, .minXMargin, .width, .maxXMargin), down = share(change.height, .minYMargin, .height, .maxYMargin)
-        frame = CGRect(x: frame.minX + across.origin, y: frame.minY + down.origin, width: frame.width + across.size, height: frame.height + down.size)
+        let across = shares(of: change.width, across), down = shares(of: change.height, down)
+        return CGRect(x: frame.minX + across[0], y: frame.minY + down[0], width: frame.width + across[1], height: frame.height + down[1])
     }
 
     open func layout() {}
@@ -279,20 +279,15 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     open func mouseUp(with event: LoomInputEvent) { nextResponder?.mouseUp(with: event) }
     private var isPassingPinch = false
 
-    open func magnify(with event: LoomInputEvent) {
-        guard !isPassingPinch, let next = nextResponder else { return }
-        isPassingPinch = true
-        defer { isPassingPinch = false }
-        (event as? LoomTrackedEvent)?.reached(next)
-        next.magnify(with: event)
-    }
+    open func magnify(with event: LoomInputEvent) { passPinch(event) { $0.magnify(with: event) } }
+    open func rotate(with event: LoomInputEvent) { passPinch(event) { $0.rotate(with: event) } }
 
-    open func rotate(with event: LoomInputEvent) {
+    private func passPinch(_ event: LoomInputEvent, take: (LoomHostView) -> Void) {
         guard !isPassingPinch, let next = nextResponder else { return }
         isPassingPinch = true
         defer { isPassingPinch = false }
         (event as? LoomTrackedEvent)?.reached(next)
-        next.rotate(with: event)
+        take(next)
     }
 
     open var needsLayout = false { didSet { if needsLayout, !oldValue { LoomHostMotion.requestFrame(in: window) } } }

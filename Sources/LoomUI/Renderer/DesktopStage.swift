@@ -921,6 +921,7 @@ public final class DesktopStage: LoomWindowSystem {
         var picture: (image: LoomPixelImage, frame: CGRect, tint: LoomColor?)?
         var fade: LoomContentsFade?
         var pane: PlacedPane?
+        var covers = false
         var frame: CGRect
         var ground: CGRect?
         var scale = CGSize(width: 1, height: 1)
@@ -1067,7 +1068,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var isActive = false
     private var wasOccluded = false
     private var cancelRest: () -> Void = {}
-    private var panes: [ObjectIdentifier: PlacedPane] = [:]
+    private var panes: [PlacedPane] = []
     private var menuPresses: Set<UInt32> = []
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
@@ -1092,7 +1093,7 @@ public final class DesktopStage: LoomWindowSystem {
         Self.followsPresence
     }
 
-    deinit { panes.values.forEach { $0.unplace() } }
+    deinit { panes.forEach { $0.unplace() } }
 
     public static func install(presenter: LoomWindowPresenter? = nil) {
         LoomView.makeSurface = { request in
@@ -1287,7 +1288,7 @@ public final class DesktopStage: LoomWindowSystem {
         inPlace = [:]
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), opacity: 1, into: &placed)
         let all = placed.contains { $0.mask != nil } ? placed.flatMap(\.all) : placed
-        place(all.compactMap { item in item.pane.map { ($0, item.whole, item.clip) } }, scale: CGFloat(scale))
+        place(all, scale: CGFloat(scale))
         let before = hosted
         hosted = [:]
         order = []
@@ -1408,13 +1409,17 @@ public final class DesktopStage: LoomWindowSystem {
         if LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
     }
 
-    private func place(_ next: [(pane: PlacedPane, frame: CGRect, clip: CGRect)], scale: CGFloat) {
-        guard !next.isEmpty || !panes.isEmpty else { return }
-        let before = panes
-        panes = Dictionary(next.map { (ObjectIdentifier($0.pane), $0.pane) }, uniquingKeysWith: { first, _ in first })
-        for (id, pane) in before where panes[id] == nil { pane.unplace() }
+    private func place(_ all: [Placed], scale: CGFloat) {
+        let before = panes, menu = screen.painter.menu.map { [$0.frame] } ?? []
+        panes = all.compactMap(\.pane)
+        for pane in before where !panes.contains(where: { $0 === pane }) { pane.unplace() }
+        guard !panes.isEmpty else { return }
         func pixels(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale) }
-        for (pane, frame, clip) in next { pane.place(pixels(frame), clip: pixels(clip), in: RenderWindows.current.id) }
+        for (index, item) in all.enumerated() {
+            guard let pane = item.pane else { continue }
+            let covers = all[index...].filter(\.covers).map(\.clip) + menu
+            pane.place(pixels(item.whole), clip: pixels(item.clip), under: covers.map(pixels), isReachable: pane.isReachable, in: RenderWindows.current.id)
+        }
     }
 
     func follow(active: Bool) {
@@ -1467,15 +1472,10 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private func shownFrame(of view: LoomView) -> CGRect? {
-        var origin = CGPoint.zero, opacity = 1.0
-        var next: LoomHostView? = view
-        while let current = next {
-            origin = CGPoint(x: origin.x + current.shownFrame.minX, y: origin.y + current.shownFrame.minY)
-            opacity *= current.shownOpacity
-            next = current.superview
-        }
-        let frame = CGRect(origin: origin, size: view.shownFrame.size).intersection(CGRect(origin: .zero, size: window.root.bounds.size))
-        return opacity > 0 && !frame.isNull && frame.width > 0 && frame.height > 0 ? frame : nil
+        let line = Array(sequence(first: view as LoomHostView, next: \.superview))
+        let origin = line.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.shownFrame.minX, y: $0.y + $1.shownFrame.minY) }
+        let frame = CGRect(origin: origin, size: view.shownFrame.size).intersection(window.root.bounds)
+        return line.allSatisfy { $0.shownOpacity > 0 } && !frame.isEmpty ? frame : nil
     }
 
     static func readingOrder(_ panes: [(view: LoomView, frame: CGRect, top: CGFloat)]) -> [LoomView] {
@@ -1498,12 +1498,10 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private func entersPane(back: Bool) -> Bool {
-        guard keyScreen?.focused == nil, let pane = window.focusTarget as? PlacedPane ?? order(of: window.root).first(where: { panes[ObjectIdentifier($0)] != nil }) else { return false }
+        guard keyScreen?.focused == nil, let pane = window.focusTarget as? PlacedPane ?? panes.first(where: \.isReachable) else { return false }
         pane.takeFocus(step: back ? -1 : 1)
         return true
     }
-
-    private func order(of view: LoomHostView) -> [PlacedPane] { (view as? PlacedPane).map { [$0] } ?? view.subviews.flatMap(order) }
 
     private static func scaled(_ rect: CGRect, _ scale: CGSize) -> CGRect { CGRect(x: rect.minX * scale.width, y: rect.minY * scale.height, width: rect.width * scale.width, height: rect.height * scale.height) }
 
@@ -1531,7 +1529,7 @@ public final class DesktopStage: LoomWindowSystem {
                 placed.append(Placed(id: Self.id(raised.contentLayer), fill: view.shownColor, document: nil, picture: picture, fade: view.contentsFade, frame: whole, ground: ground, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity))
                 raisedDocument = Placed(id: Self.id(view), fill: .clear, document: raised, frame: whole, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity)
             } else {
-                placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, picture: picture, fade: view.contentsFade, pane: view as? PlacedPane, frame: whole, ground: ground, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity))
+                placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, picture: picture, fade: view.contentsFade, pane: view as? PlacedPane, covers: view.coversPanes, frame: whole, ground: ground, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity))
                 if let document = view as? LoomView, subviews.contains(where: { !$0.isHidden }) {
                     raisedDocument = Placed(id: Self.id(view) + ".raised", fill: .clear, document: document, frame: whole, scale: scale, clip: own, radius: radius, corners: corners, opacity: opacity, raises: .view)
                     for raise in document.scrollRaises {

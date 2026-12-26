@@ -86,7 +86,7 @@ public final class HostWebPage: LinuxWebPage {
     @discardableResult
     func send(_ action: String, _ values: [String: Any] = [:]) -> Bool { HostWebEngine.shared.send(action, page: id, values) }
 
-    public func show(in _: UInt32, area: CGRect, clip _: CGRect) {
+    public func show(in _: UInt32, area: CGRect, clip _: CGRect, under _: [CGRect], isReachable _: Bool) {
         guard let width = pane?.bounds.width, width > 0 else { return }
         let next = Place(width: Int(area.width.rounded()), height: Int(area.height.rounded()), scale: Double(area.width / width))
         guard next != place, next.width > 0, next.height > 0 else { return }

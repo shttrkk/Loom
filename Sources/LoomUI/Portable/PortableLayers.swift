@@ -273,15 +273,7 @@ open class SimpleLayer: LoomHostLayer {
         return LoomTransform(a: played.m11, b: played.m12, c: played.m21, d: played.m22, tx: played.m41, ty: played.m42)
     }
 
-    var hasFlippedSublayers: Bool {
-        var flipped = false, next: SimpleLayer? = self
-        for _ in 0 ..< Self.longestChain {
-            guard let layer = next else { break }
-            flipped = flipped != layer.isGeometryFlipped
-            next = layer.superlayer ?? layer.masked
-        }
-        return flipped
-    }
+    var hasFlippedSublayers: Bool { holders.reduce(false) { $0 != $1.isGeometryFlipped } }
 
     private func mirrored(_ own: CGRect) -> CGRect {
         guard let parent = superlayer ?? masked, parent.hasFlippedSublayers else { return own }
@@ -480,52 +472,20 @@ open class SimpleLayer: LoomHostLayer {
 
     func resizeSublayers(from previous: CGSize) {
         let change = CGSize(width: bounds.width - previous.width, height: bounds.height - previous.height)
-        for layer in sublayers ?? [] where !layer.autoresizingMask.isEmpty { layer.resize(by: change) }
-    }
-
-    private func resize(by change: CGSize) {
-        func share(_ change: CGFloat, _ before: LoomLayerAutoresizingMask, _ size: LoomLayerAutoresizingMask, _ after: LoomLayerAutoresizingMask) -> (origin: CGFloat, size: CGFloat) {
-            let flexible = [before, size, after].filter(autoresizingMask.contains).count
-            guard flexible > 0 else { return (0, 0) }
-            let part = change / CGFloat(flexible)
-            return (autoresizingMask.contains(before) ? part : 0, autoresizingMask.contains(size) ? part : 0)
+        for layer in sublayers ?? [] where !layer.autoresizingMask.isEmpty {
+            layer.frame = LoomHostView.resized(layer.frame, by: change, layer.autoresizingMask, across: [.layerMinXMargin, .layerWidthSizable, .layerMaxXMargin], down: [.layerMinYMargin, .layerHeightSizable, .layerMaxYMargin])
         }
-        let across = share(change.width, .layerMinXMargin, .layerWidthSizable, .layerMaxXMargin)
-        let down = share(change.height, .layerMinYMargin, .layerHeightSizable, .layerMaxYMargin)
-        frame = CGRect(x: frame.minX + across.origin, y: frame.minY + down.origin, width: frame.width + across.size, height: frame.height + down.size)
     }
 
     private static let longestChain = 64
+    private var holders: some Sequence<SimpleLayer> { sequence(first: self) { $0.superlayer ?? $0.masked }.prefix(Self.longestChain) }
 
     var ownWindow: LoomViewWindow? { shownIn?.window }
-
-    var movesIn: LoomHostWindow? {
-        var next: SimpleLayer? = self
-        for _ in 0 ..< Self.longestChain {
-            guard let layer = next else { break }
-            if let window = layer.ownWindow { return window }
-            next = layer.superlayer ?? layer.masked
-        }
-        return nil
-    }
-
-    var isAttached: Bool {
-        var next: SimpleLayer? = self
-        for _ in 0 ..< Self.longestChain {
-            guard let layer = next else { break }
-            if layer.isInHierarchy { return true }
-            next = layer.superlayer ?? layer.masked
-        }
-        return false
-    }
+    var movesIn: LoomHostWindow? { holders.first { $0.ownWindow != nil }?.ownWindow }
+    var isAttached: Bool { holders.contains(where: \.isInHierarchy) }
 
     func bump() {
-        var next: SimpleLayer? = self
-        for _ in 0 ..< Self.longestChain {
-            guard let layer = next else { return }
-            layer.flat = nil
-            next = layer.superlayer ?? layer.masked
-        }
+        for layer in holders { layer.flat = nil }
     }
 
     func changed() {

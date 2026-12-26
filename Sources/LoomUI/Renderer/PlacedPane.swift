@@ -5,7 +5,7 @@ import LoomNavigation
 import LoomUI
 
 public protocol PlacedPane: LoomHostView {
-    func place(_ frame: CGRect, clip: CGRect, in window: UInt32)
+    func place(_ frame: CGRect, clip: CGRect, under covers: [CGRect], isReachable: Bool, in window: UInt32)
     func unplace()
     func takeFocus(step: Int32)
 }

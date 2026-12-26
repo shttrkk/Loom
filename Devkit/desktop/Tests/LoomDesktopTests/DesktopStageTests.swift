@@ -67,8 +67,11 @@ final class DesktopStageTests: XCTestCase {
     }
 
     private final class Pane: LoomHostView, PlacedPane {
-        var places: [String] = []
-        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in ")) }
+        var places: [String] = [], covers: [CGRect] = [], isOpen = true
+        func place(_ frame: CGRect, clip: CGRect, under covers: [CGRect], isReachable: Bool, in window: UInt32) {
+            (self.covers, isOpen) = (covers, isReachable)
+            places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in "))
+        }
         func unplace() { places.append("gone") }
         var steps: [Int32] = []
         func takeFocus(step: Int32) {
@@ -318,6 +321,25 @@ final class DesktopStageTests: XCTestCase {
         arrange()
         stage = nil
         XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
+    }
+
+    func testAPageIsCutWhereAMenuOrANoticeIsDrawnOverIt() throws {
+        let size = CGSize(width: 200, height: 100), window = LoomViewWindow(size: size), pane = Pane(frame: window.root.bounds), stage = try DesktopStage(window, title: "Panes")
+        let panel = LoomMenuPanel(content: LoomHostView(frame: CGRect(x: 0, y: 0, width: 30, height: 20)), backdrop: .veil, fill: .white)
+        func cuts(by menu: EditMenu? = nil) -> [CGRect] {
+            stage.screen.painter.menu = menu
+            stage.arrange(in: size, scale: 2, time: 0)
+            return pane.covers
+        }
+        for view in [panel, pane] { window.root.addSubview(view) }
+        XCTAssertEqual(cuts(), [], "what lies under the page")
+        window.root.addSubview(panel)
+        let notice = LoomModalView.present(LoomHostView(frame: .zero), size: CGSize(width: 60, height: 40), in: window.root, animated: false), menu = EditMenu(at: .zero, enabled: [], in: size)
+        XCTAssertEqual(cuts(by: menu), [CGRect(x: 0, y: 0, width: 60, height: 40), CGRect(x: 140, y: 60, width: 120, height: 80), menu.frame.applying(.init(scaleX: 2, y: 2))])
+        XCTAssertTrue(pane.isOpen)
+        panel.removeFromSuperview()
+        notice.close(.noneDelayed(0))
+        XCTAssertEqual(cuts(), [])
     }
 
     func testShownOpacityCarriesAnInterruptedFadeIntoItsReplacement() throws {
@@ -578,7 +600,7 @@ final class DesktopStageTests: XCTestCase {
         var edits: [PaneEdit] = []
         var log: [String] = []
         func edit(_ change: PaneEdit) { edits.append(change) }
-        func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
+        func place(_: CGRect, clip _: CGRect, under _: [CGRect], isReachable _: Bool, in _: UInt32) {}
         func unplace() {}
         func takeFocus(step: Int32) { log.append("take \(step)") }
         func focusChanged(_ focused: Bool) { log.append(focused ? "focus" : "blur") }
@@ -891,23 +913,44 @@ final class DesktopStageTests: XCTestCase {
     """
 
     func testAModalCoversThePageTakesClicksAndClosesWithEscape() throws {
-        let root = try startList()
+        let root = try startList(), pane = Pane(frame: window.root.bounds)
+        window.root.addSubview(pane, positioned: .below, relativeTo: nil)
+        window.makeFirstResponder(pane)
         var picked = 0
         let button = LoomView(document: try LoomCompiler.compile("ZStack { Rect().frame(width: 100, height: 40).onTap { emit(\"ok\") }.id(\"ok\") }.fillWidth().fillHeight()"), context: root.document.context, trust: .app, rendersInitially: false)
         button.onEmit = { name, _ in if name == "ok" { picked += 1 } }
-        let modal = LoomDocumentModal(content: Card(button, try LoomCompiler.compile(Self.chrome)), window: window)
+        let card = Card(button, try LoomCompiler.compile(Self.chrome))
+        let modal = LoomDocumentModal(content: card, window: window)
+        func isDrawn(after seconds: Double) -> Bool {
+            draw(after: seconds)
+            let isDrawn = stage.screen.nestedScreens.contains { $0 === button.surface }
+            XCTAssertEqual(pane.covers, isDrawn ? [CGRect(x: 100, y: 240, width: 200, height: 120)] : [], "the page is cut in the frames that draw the modal")
+            return isDrawn
+        }
+        XCTAssertFalse(isDrawn(after: 0))
         modal.show()
+        XCTAssertTrue(isDrawn(after: 0.05))
         settle()
-        XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === button.surface })
+        XCTAssertTrue(isDrawn(after: 0))
+        XCTAssertFalse(pane.isOpen)
+        _ = stage.takesKey("tab", modifiers: 0)
+        XCTAssertEqual(pane.steps, [], "Tab stays in the modal")
         try click("ok", in: button)
         XCTAssertEqual(picked, 1)
         try click("second", in: root.document)
         XCTAssertTrue(navigation.controller === root, "the page under the modal gets no clicks")
         XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
-        settle()
-        XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === button.surface })
+        XCTAssertEqual((0 ..< 6).map { _ in isDrawn(after: 0.05) }.suffix(2), [false, false])
+        XCTAssertTrue(pane.isOpen)
+        XCTAssertTrue(window.focusTarget === pane)
         XCTAssertTrue(modal.isClosing)
         XCTAssertNil(button.window)
+        (card.modalTraits.redirectsMouse, card.modalTraits.focus) = (true, nil)
+        let toast = LoomDocumentModal(content: card, window: window, animated: false, isOverlay: true)
+        toast.show()
+        XCTAssertTrue(isDrawn(after: 0.05))
+        XCTAssertTrue(pane.isOpen, "clicks beside a toast go to the page")
+        toast.dismiss(.noneDelayed(duration: 0))
     }
 
     func testEnterAndSpacePressTheControlWithTheFocusAndNothingUnderAModal() throws {
@@ -928,6 +971,25 @@ final class DesktopStageTests: XCTestCase {
             modal.dismiss(.noneDelayed(duration: 0))
         }
         XCTAssertEqual(pressed, ["page", "modal", "modal", "page", "modal", "modal", "page", "modal", "modal"])
+    }
+
+    func testAToastLeavesTheWindowToTheKeysAndToAScreenReader() throws {
+        let page = try fieldView("VStack { TextField(\"Name\").id(\"field\") Text(\"Go\").onTap { emit(\"go\") } }")
+        var pressed = 0, heard = [Set(spoken())], modals: [LoomDocumentModal] = []
+        page.onEmit = { _, _ in pressed += 1 }
+        for (text, isToast) in [("Copied", true), ("Delete?", false)] {
+            let content = LoomView(document: try LoomCompiler.compile("Text(\"\(text)\")"), context: page.context, trust: .app)
+            let card = Card(content, try LoomCompiler.compile(Self.chrome))
+            (card.modalTraits.redirectsMouse, card.modalTraits.focus) = (isToast, isToast ? nil : true)
+            modals.append(LoomDocumentModal(content: card, window: window, animated: false, isOverlay: isToast))
+            modals.last?.show()
+            settle()
+            for name in ["tab", "enter"] { try press(name) }
+            heard.append(Set(spoken()))
+        }
+        XCTAssertEqual(heard, [heard[0], heard[0].union(["Copied"]), ["Copied", "Delete?"]])
+        XCTAssertEqual(pressed, 1, "the page hears the keys under a toast, but not under a question")
+        modals.forEach { $0.dismiss(.noneDelayed(duration: 0)) }
     }
 
     func testAModalShownBeforeTheFirstFrameFillsTheWindowWithItsContent() throws {
@@ -2593,7 +2655,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual([heard.first, heard.last], ["content", "content"])
     }
 
-    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
+    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, hear: (() -> Void) -> [String], drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
         var heard: [String] = []
         func load(_ name: String, _ source: String, _ media: LoomView?) throws -> LoomView {
             let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
@@ -2617,7 +2679,7 @@ final class DesktopStageTests: XCTestCase {
                 body(CGPoint(x: x, y: y))
             }
         }
-        return (view, { at($0, $1) { screen.dragFiles(to: $0) } }, { at($0, $1) { screen.dropFiles(at: $0) } }, { hear { screen.dragFiles(to: nil) } })
+        return (view, hear, { at($0, $1) { screen.dragFiles(to: $0) } }, { at($0, $1) { screen.dropFiles(at: $0) } }, { hear { screen.dragFiles(to: nil) } })
     }
 
     private static let dropTarget = ".fillWidth().fillHeight().onDropHover { emit(\"over\", hovering) }.onDrop { emit(\"drop\", files) }"
@@ -2754,23 +2816,8 @@ final class DesktopStageTests: XCTestCase {
         func place(_ name: String) -> String {
             "Rect().frame(width: 80, height: 20).dropKinds(\"\(name)\").onDropHover { emit(\"\(name)\", hovering, kinds, text) }.onDrop { emit(\"\(name) drop\", kinds, files, text, pasteboard) }"
         }
-        var heard: [String] = []
-        func load(_ name: String, _ source: String, _ hosted: LoomView?) throws -> LoomView {
-            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
-            view.onEmit = { heard.append(([name, $0] + $1.map(\.text)).joined(separator: " ")) }
-            view.media = { _, _ in hosted.map { LoomViewSlot($0) } }
-            return view
-        }
-        let hosted = try load("hosted", "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }", nil)
-        try show(try load("page", "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }", hosted))
-        settle()
-        let screen = stage.screen
-        func hear(_ body: () -> Void) -> [String] {
-            heard = []
-            body()
-            settle()
-            return heard
-        }
+        let page = "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }"
+        let hear = try showDrops(page, over: "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }").hear, screen = stage.screen
         func drag(_ content: DraggedContent, _ y: CGFloat) -> [String] {
             hear {
                 screen.carry(content)

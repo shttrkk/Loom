@@ -19,7 +19,7 @@ public final class LoomModalView: LoomHostView, ModalHost {
             shade = shadow.map(LoomLayerView.init)
             border = bordered ? LoomLayerView(SimpleLayer()) : nil
             super.init(frame: CGRect(origin: .zero, size: size))
-            (masksToBounds, cornerRadius, backgroundColor) = (false, style.cornerRadius, style.background ?? .clear)
+            (masksToBounds, coversPanes, cornerRadius, backgroundColor) = (false, true, style.cornerRadius, style.background ?? .clear)
             (clip.cornerRadius, clip.frame) = (style.cornerRadius, ModalContainerLayout.clip(in: size, bordered: bordered))
             border?.hosted.borderWidth = LoomModalViewPlan.borderWidth(scale: scale)
             border?.hosted.borderColor = style.border

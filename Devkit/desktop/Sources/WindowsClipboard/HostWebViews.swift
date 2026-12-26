@@ -83,6 +83,8 @@ public final class HostWebPage {
         let window: UInt32
         let area: CGRect
         let clip: CGRect
+        let covers: [CGRect]
+        let isReachable: Bool
     }
 
     let id: UInt32
@@ -104,7 +106,7 @@ public final class HostWebPage {
         pane?.page = self
     }
 
-    public func show(in window: UInt32, area: CGRect, clip: CGRect) { move(to: Place(window: window, area: area, clip: clip)) }
+    public func show(in window: UInt32, area: CGRect, clip: CGRect, under covers: [CGRect], isReachable: Bool) { move(to: Place(window: window, area: area, clip: clip, covers: covers, isReachable: isReachable)) }
     public func hide() { move(to: nil) }
 
     public func focus(step: Int32 = 0) { moveFocus(step) }
@@ -146,12 +148,12 @@ public final class HostWebPage {
         shown = place
         let window = place.map { loom_window_handle($0.window) } ?? 0
         guard let place, window != 0 else { return loom_web_hide(id) }
-        settle(in: window, area: place.area, clip: place.clip)
+        settle(in: window, area: place.area, clip: place.clip, under: place.covers, isReachable: place.isReachable)
     }
 
-    func settle(in window: UInt64, area: CGRect, clip: CGRect) {
-        shown = Place(window: shown?.window ?? 0, area: area, clip: clip)
-        loom_web_place(id, window, LoomWebArea(area), LoomWebArea(clip))
+    func settle(in window: UInt64, area: CGRect, clip: CGRect, under covers: [CGRect] = [], isReachable: Bool = true) {
+        shown = Place(window: shown?.window ?? 0, area: area, clip: clip, covers: covers, isReachable: isReachable)
+        loom_web_place_under(id, window, LoomWebArea(area), LoomWebArea(clip), covers.map(LoomWebArea.init), covers.count, isReachable)
     }
 
     fileprivate func allows(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {

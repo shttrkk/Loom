@@ -11,7 +11,7 @@ import XCTest
 final class PresentedWindowsTests: XCTestCase {
     private final class Pane: LoomHostView, PlacedPane {
         var placed: () -> Void = {}
-        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { placed() }
+        func place(_ frame: CGRect, clip: CGRect, under covers: [CGRect], isReachable: Bool, in window: UInt32) { placed() }
         func unplace() {}
         func takeFocus(step: Int32) {}
     }

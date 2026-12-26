@@ -61,7 +61,7 @@ extension LoomDocumentModalView {
         return view
     }
 
-    func configureChrome() {}
+    func configureChrome() { containerHost.coversPanes = true }
     func attachContainerHost() { loomView.takeSubview(containerHost) }
     func prepareContentRefresh() { loomView.updateNow() }
     public static func joinRunLoopCommit() {}

@@ -7,9 +7,10 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
-            Input::KeyboardAndMouse::SetFocus,
+            Input::KeyboardAndMouse::{EnableWindow, SetFocus},
             Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetParent,
@@ -610,7 +611,7 @@ impl Page {
         }
     }
 
-    pub fn place(&self, window: u64, area: Area, clip: Area) {
+    pub fn place(&self, window: u64, area: Area, clip: Area, covers: &[Area], reachable: bool) {
         if self.closed.get() {
             return;
         }
@@ -620,6 +621,8 @@ impl Page {
         unsafe {
             let _ = SetParent(self.pane, Some(HWND(window as _)));
             let _ = MoveWindow(self.pane, clip.x, clip.y, clip.width, clip.height, false);
+            let _ = SetWindowRgn(self.pane, uncovered(clip, covers), true);
+            let _ = EnableWindow(self.pane, reachable);
             let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             let _ = ShowWindow(self.pane, SW_SHOWNA);
         }
@@ -642,7 +645,10 @@ impl Page {
                     -1 => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
                     _ => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
                 };
-                let _ = unsafe { controller.MoveFocus(reason) };
+                unsafe {
+                    let _ = EnableWindow(page.pane, true);
+                    let _ = controller.MoveFocus(reason);
+                }
             }
         });
     }
@@ -717,6 +723,22 @@ impl Drop for Page {
     }
 }
 
+fn uncovered(clip: Area, covers: &[Area]) -> Option<HRGN> {
+    if covers.is_empty() {
+        return None;
+    }
+    unsafe {
+        let region = CreateRectRgn(0, 0, clip.width, clip.height);
+        for cover in covers {
+            let (left, top) = (cover.x - clip.x, cover.y - clip.y);
+            let cut = CreateRectRgn(left, top, left + cover.width, top + cover.height);
+            CombineRgn(Some(region), Some(region), Some(cut), RGN_DIFF);
+            let _ = DeleteObject(cut.into());
+        }
+        Some(region)
+    }
+}
+
 unsafe extern "system" fn notice(pane: HWND, message: u32, first: WPARAM, second: LPARAM, _: usize, _: usize) -> LRESULT {
     if message == WM_PARENTNOTIFY {
         let button = match first.0 as u32 & 0xffff {
@@ -748,4 +770,92 @@ fn hear(page: &Weak<Page>, args: Option<ICoreWebView2WebMessageReceivedEventArgs
     let (text, source) = unsafe { (string(|text| args.TryGetWebMessageAsString(text)), string(|source| args.Source(source))) };
     tell(page, Event::Message { text, source, main });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs, thread,
+        time::{Duration, Instant},
+    };
+    use windows::Win32::{
+        Foundation::POINT,
+        Graphics::Gdi::PtInRegion,
+        UI::WindowsAndMessaging::{
+            CWP_SKIPDISABLED, ChildWindowFromPointEx, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+        },
+    };
+
+    struct Focus(Rc<Cell<bool>>);
+
+    impl Client for Focus {
+        fn allows(&self, _: Navigation) -> bool {
+            true
+        }
+        fn takes(&self, _: u32, _: bool) -> bool {
+            false
+        }
+        fn receive(&self, event: Event) {
+            if let Event::Focused(focused) = event {
+                self.0.set(focused);
+            }
+        }
+    }
+
+    fn wait(done: impl Fn() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done() && Instant::now() < end {
+            let mut message = MSG::default();
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        done()
+    }
+
+    #[test]
+    fn a_page_loses_only_the_places_something_covers() {
+        let clip = Area { x: 10, y: 20, width: 60, height: 50 };
+        let covers = [Area { x: 20, y: 30, width: 15, height: 10 }, Area { x: 55, y: 5, width: 40, height: 25 }, Area { x: 0, y: 65, width: 12, height: 40 }];
+        assert_eq!(uncovered(clip, &[]), None);
+        let region = uncovered(clip, &covers).unwrap();
+        for (x, y) in (0..100).flat_map(|x| (0..100).map(move |y| (x, y))) {
+            let within = |area: &Area| (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y);
+            let shown = unsafe { PtInRegion(region, x - clip.x, y - clip.y) }.as_bool();
+            assert_eq!(shown, within(&clip) && !covers.iter().any(within), "{x} {y}");
+        }
+        assert!(unsafe { DeleteObject(region.into()) }.as_bool());
+    }
+
+    #[test]
+    fn a_question_over_a_page_takes_the_clicks_and_gives_the_focus_back() {
+        if !available() {
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("loom_web_covered_{}", std::process::id()));
+        let options = Options { folder: folder.to_string_lossy().into_owned(), ..Default::default() };
+        let focused = Rc::new(Cell::new(false));
+        let page = Page::open(options, Box::new(Focus(focused.clone()))).unwrap();
+        let style = WS_POPUP | WS_VISIBLE;
+        let window = unsafe { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), PCWSTR::null(), style, -4000, -4000, 400, 300, None, None, None, None) }.unwrap();
+        let (area, question) = (Area { x: 10, y: 20, width: 300, height: 200 }, Area { x: 100, y: 80, width: 120, height: 60 });
+        let place = |covers: &[Area], reachable| {
+            page.place(window.0 as u64, area, area, covers, reachable);
+            [(160, 110), (20, 30)].map(|(x, y)| unsafe { ChildWindowFromPointEx(window, POINT { x, y }, CWP_SKIPDISABLED) } == page.pane)
+        };
+        assert_eq!(place(&[], true), [true, true]);
+        assert_eq!(place(&[question], true), [false, true]);
+        assert_eq!(place(&[question], false), [false, false]);
+        page.focus(0);
+        assert!(wait(|| focused.get()));
+        assert_eq!(place(&[], true), [true, true]);
+        page.close();
+        let _ = unsafe { DestroyWindow(window) };
+        wait(|| fs::remove_dir_all(&folder).is_ok());
+    }
 }

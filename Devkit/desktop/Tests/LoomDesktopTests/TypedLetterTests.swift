@@ -15,7 +15,7 @@ final class TypedLetterTests: XCTestCase {
         let text: PaneText? = PaneText(caret: .zero, fontSize: 13, ink: Ink(rgb: 0), paper: Ink(rgb: 0xffffff), isSecret: false, composed: "")
         var edits: [PaneEdit] = []
         func edit(_ change: PaneEdit) { edits.append(change) }
-        func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
+        func place(_: CGRect, clip _: CGRect, under _: [CGRect], isReachable _: Bool, in _: UInt32) {}
         func unplace() {}
         func takeFocus(step _: Int32) {}
         func focusChanged(_: Bool) {}

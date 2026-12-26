@@ -16,7 +16,7 @@ final class OpeningPressStageTests: DesktopStageTestCase {
         var heard: [UInt32] = []
 
         func edit(_ change: PaneEdit) {}
-        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {}
+        func place(_ frame: CGRect, clip: CGRect, under covers: [CGRect], isReachable: Bool, in window: UInt32) {}
         func unplace() {}
         func takeFocus(step: Int32) {}
         func focusChanged(_ focused: Bool) {}

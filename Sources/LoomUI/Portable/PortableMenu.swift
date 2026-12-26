@@ -45,7 +45,7 @@ public final class LoomMenuPanel: LoomHostView {
         }
         materialView = self.backdrop == .blur ? LoomHostView(frame: .zero) : nil
         super.init(frame: CGRect(origin: .zero, size: content.frame.size))
-        (self.cornerRadius, masksToBounds) = (cornerRadius, false)
+        (self.cornerRadius, masksToBounds, coversPanes) = (cornerRadius, false, true)
         self.fill.backgroundColor = fill
         materialView?.backgroundColor = LoomColor.loomSRGB(red: look.ground, green: look.ground, blue: look.ground, alpha: 1)
         for part in [materialView, self.fill].compactMap({ $0 }) {

@@ -20,9 +20,9 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     private var windowID: UInt32 = 0
     private weak var list: DocumentMenu?
 
-    func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {
+    func place(_ frame: CGRect, clip: CGRect, under covers: [CGRect], isReachable: Bool, in window: UInt32) {
         windowID = window
-        page?.show(in: window, area: frame, clip: clip)
+        page?.show(in: window, area: frame, clip: clip, under: covers, isReachable: isReachable)
     }
     func unplace() { page?.hide() }
     #if os(Windows)
@@ -62,11 +62,7 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     #if !LOOM_SIGNAL_BRIDGE
     private func view(_ host: PlatformHost?) -> LoomHostView? { host as? LoomHostView }
 
-    var exposedBounds: CGRect {
-        sequence(first: self as LoomHostView) { $0.superview }.reduce(bounds) { shown, view in
-            view.masksToBounds ? shown.intersection(convert(view.bounds, from: view)) : shown
-        }
-    }
+    var exposedBounds: CGRect { visibleRect }
     var isConcealed: Bool { isHiddenOrHasHiddenAncestor }
     var hostWindow: PlatformWindow? { window as? PlatformWindow }
     var parentHost: PlatformHost? { superview as? PlatformHost }
