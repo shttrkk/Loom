@@ -166,10 +166,10 @@ private extension LoomClusterStyle {
 
 public extension LoomHostTextLayout {
     func frames(of range: NSRange) -> [CGRect] {
-        zip(lines, origins).compactMap { line, origin in
-            guard NSIntersectionRange(line.characterRange, range).length > 0, let extent = line.glyphExtent(of: range) else { return nil }
-            let metrics = line.metrics
-            return CGRect(x: origin.x + extent.minX, y: origin.y - metrics.ascent, width: extent.maxX - extent.minX, height: metrics.ascent + metrics.descent)
+        zip(lines, origins).flatMap { line, origin -> [CGRect] in
+            guard NSIntersectionRange(line.characterRange, range).length > 0, let extent = line.glyphExtent(of: range) else { return [] }
+            let metrics = line.metrics, spans = line.mixesDirections ? line.runSpans(range, skipsTokens: true) : [extent.minX...extent.maxX]
+            return spans.map { CGRect(x: origin.x + $0.lowerBound, y: origin.y - metrics.ascent, width: $0.upperBound - $0.lowerBound, height: metrics.ascent + metrics.descent) }
         }
     }
 }

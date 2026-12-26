@@ -22,8 +22,8 @@ final class HostTextRegistryTests: XCTestCase {
     override func setUp() { LoomTextShapers.current = Shaper() }
     override func tearDown() { LoomTextShapers.reset() }
 
-    private func layout(_ text: String = "one two three", width: CGFloat = 80, lineLimit: Int? = nil) throws -> LoomHostTextLayout {
-        try XCTUnwrap(LoomCoreTextBackend.Label(text, font: font, color: .black).layout(width: width, lineLimit: lineLimit))
+    private func layout(_ text: String = "one two three", width: CGFloat = 80, lineLimit: Int? = nil, truncation: LoomTextTruncation = .end) throws -> LoomHostTextLayout {
+        try XCTUnwrap(LoomCoreTextBackend.Label(text, font: font, color: .black).layout(width: width, lineLimit: lineLimit, truncation: truncation))
     }
 
     func testTheOldestTextLeavesFirstAndItsCachesHearAboutIt() throws {
@@ -90,6 +90,12 @@ final class HostTextRegistryTests: XCTestCase {
         XCTAssertEqual(cut.last?.isMark, true)
         XCTAssertEqual(try layout().frames(of: NSRange(location: 4, length: 9)).map { CGRect(x: $0.minX, y: 0, width: $0.width, height: 0) },
                        [CGRect(x: 40, y: 0, width: 40, height: 0), CGRect(x: 0, y: 0, width: 50, height: 0)])
+    }
+
+    func testARangeHasAFrameForEachPartOfALineThatMixesDirections() throws {
+        let mixed = try layout("one \u{5D0}\u{5D1} \u{5D4}\u{5D5}", width: 1000), cut = try layout(width: 70, lineLimit: 1, truncation: .middle)
+        let edges = [(mixed, 6), (mixed, 9), (cut, 13)].map { text, length in text.frames(of: NSRange(location: 0, length: length)).map { [$0.minX, $0.maxX] } }
+        XCTAssertEqual(edges, [[[0, 40], [70, 90]], [[0, 90]], [[0, 70]]])
     }
 
     func testHiddenTextHasNoPieces() throws {

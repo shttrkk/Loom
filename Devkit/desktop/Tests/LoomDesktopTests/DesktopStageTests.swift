@@ -4493,17 +4493,25 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(stranger.hostText(spans()))
     }
 
-    func testAHostSelectsTextAndDecidesWhatIsCopied() throws {
+    private func show(_ text: String, links: [(range: NSRange, target: String)] = [], actions: [LoomHostTextAction] = [],
+                      in source: String = "VStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }") throws -> (view: LoomView, hosted: Element, screen: Screen, heard: () -> [String]) {
         prepareDesktopText()
-        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 20)
-        let label = LoomCoreTextBackend.Label("caf\u{e9} \u{1F600} open it", font: font, color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks([(NSRange(location: 8, length: 4), "loom:open")], paletteIdentity: 0).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\").selectable() Text(\"plain words\").id(\"plain\").selectable() Text(\"fixed\").id(\"fixed\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans],
-                            frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, hostTextRegistry: registry)
+        let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label(text, font: .systemFont(ofSize: 20), color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks(links, paletteIdentity: 0).withActions(actions).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: text)
+        let view = LoomView(document: try LoomCompiler.compile("state text = nil\n" + source), context: context(.standard), initialState: ["text": spans],
+                            frame: CGRect(x: 0, y: 0, width: 400, height: 100), trust: .app, hostTextRegistry: registry)
         try show(view)
-        let hosted = try XCTUnwrap(view.element(id: "hosted")), plain = try XCTUnwrap(view.element(id: "plain")), screen = try XCTUnwrap(view.surface as? Screen)
+        var heard: [String] = []
+        view.onEmit = { heard.append(([$0] + $1.map(\.text)).joined(separator: " ")) }
+        return (view, try XCTUnwrap(view.element(id: "hosted")), try XCTUnwrap(view.surface as? Screen), { heard })
+    }
+
+    func testAHostSelectsTextAndDecidesWhatIsCopied() throws {
+        let label = LoomCoreTextBackend.Label("caf\u{e9} \u{1F600} open it", font: .systemFont(ofSize: 20), color: .black)
+        let source = "VStack(spacing: 0) { Text(spans: text).id(\"hosted\").selectable() Text(\"plain words\").id(\"plain\").selectable() Text(\"fixed\").id(\"fixed\") }"
+        let (view, hosted, screen, _) = try show(label.string, links: [(NSRange(location: 8, length: 4), "loom:open")], in: source)
+        let plain = try XCTUnwrap(view.element(id: "plain"))
         view.setTextSelection(hosted, NSRange(location: 5, length: 2))
         XCTAssertEqual(view.selectedTextRange, NSRange(location: 5, length: 2))
         XCTAssertEqual(view.selectedText, "\u{1F600}")
@@ -4547,20 +4555,20 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(view.selectedText)
     }
 
+    func testALinkThatMixesDirectionsOpensUnderItsOwnWordsAlone() throws {
+        let words = ["Telegram", "\u{5D1}\u{5E2}\u{5D1}\u{5E8}\u{5D9}\u{5EA}", "\u{5E2}\u{5DB}\u{5E9}\u{5D9}\u{5D5}"]
+        let (view, hosted, screen, heard) = try show("Open " + words.joined(separator: " "), links: [(NSRange(location: 5, length: 15), "loom:open")])
+        let selected = screen.type.selectable(hosted).selectionRects(5..<26), left = view.rect(of: hosted).minX
+        for (name, isLinked) in zip(words, [true, true, false]) {
+            let point = try word(name, of: hosted, in: view), count = heard().count
+            press(point)
+            XCTAssertEqual(heard().count - count, isLinked ? 1 : 0, name)
+            XCTAssertEqual(selected.contains { $0.minX < point.x - left && point.x - left < $0.maxX }, isLinked, name)
+        }
+    }
+
     func testAHostReadsItsTextLinksAndOpensThem() throws {
-        prepareDesktopText()
-        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 20)
-        let label = LoomCoreTextBackend.Label("read one and two now", font: font, color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000))
-            .withLinks([(NSRange(location: 5, length: 3), "loom:one"), (NSRange(location: 13, length: 3), "loom:two")], paletteIdentity: 0).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans],
-                            frame: CGRect(x: 0, y: 0, width: 240, height: 100), trust: .app, hostTextRegistry: registry)
-        try show(view)
-        var opened: [String] = []
-        view.onEmit = { name, arguments in if name == "open", let url = arguments.first?.text { opened.append(url) } }
-        let hosted = try XCTUnwrap(view.element(id: "hosted")), screen = try XCTUnwrap(view.surface as? Screen)
+        let (view, hosted, screen, heard) = try show("read one and two now", links: [(NSRange(location: 5, length: 3), "loom:one"), (NSRange(location: 13, length: 3), "loom:two")])
         let nodes = screen.accessNodes(), place = view.rect(of: hosted)
         XCTAssertEqual(nodes.map(\.role), [.text, .link, .link])
         XCTAssertEqual(nodes.map(\.label), ["read one and two now", "one", "two"])
@@ -4574,26 +4582,16 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertLessThan(nodes[1].frame.maxX, nodes[2].frame.minX)
         screen.perform(nodes[1], .press, value: .nan, text: "")
         screen.perform(nodes[2], .press, value: .nan, text: "")
-        XCTAssertEqual(opened, ["loom:one", "loom:two"])
+        XCTAssertEqual(heard(), ["open loom:one", "open loom:two"])
     }
 
     func testAHostedTextThatIsOneLinkIsReadAsALink() throws {
-        prepareDesktopText()
-        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true)
-        let label = LoomCoreTextBackend.Label("open it", font: .systemFont(ofSize: 20), color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks([(NSRange(location: 0, length: 7), "loom:one")], paletteIdentity: 0).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans],
-                            frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, hostTextRegistry: registry)
-        try show(view)
-        var opened: [String] = []
-        view.onEmit = { name, arguments in if name == "open", let url = arguments.first?.text { opened.append(url) } }
-        let screen = try XCTUnwrap(view.surface as? Screen), nodes = screen.accessNodes()
+        let (_, _, screen, heard) = try show("open it", links: [(NSRange(location: 0, length: 7), "loom:one")])
+        let nodes = screen.accessNodes()
         XCTAssertEqual(nodes.map(\.role), [.link])
         XCTAssertEqual(nodes.map(\.label), ["open it"])
         screen.perform(try XCTUnwrap(nodes.first), .press, value: .nan, text: "")
-        XCTAssertEqual(opened, ["loom:one"])
+        XCTAssertEqual(heard(), ["open loom:one"])
     }
 
     private func withNewDocument(_ set: (LoomView) -> Void) throws -> (view: LoomView, label: Element) {
@@ -4839,16 +4837,9 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testTheHostHearsActionsInsideItsText() throws {
-        prepareDesktopText()
-        let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label("at 1:30 stop", font: LoomFont.systemFont(ofSize: 20), color: .black)
-        let layout = try XCTUnwrap(label.layout(width: 1000)).withActions([LoomHostTextAction(range: NSRange(location: 3, length: 4), id: "time", payload: .int(90))]).withFixedColors()
-        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
-        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"text\").onTextAction { emit(\"text\", phase, id, payload) } }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), initialState: ["text": spans], frame: CGRect(x: 0, y: 0, width: 200, height: 60), trust: .app, hostTextRegistry: registry)
-        try show(view)
-        var heard: [String] = []
-        view.onEmit = { _, arguments in heard.append(arguments.map { $0.asString ?? String($0.asInt ?? 0) }.joined(separator: " ")) }
-        let place = view.rect(of: try XCTUnwrap(view.element(id: "text"))), screen = try XCTUnwrap(view.surface as? Screen)
+        let source = "VStack(spacing: 0) { Text(spans: text).id(\"hosted\").onTextAction { emit(\"text\", phase, id, payload) } }"
+        let (view, hosted, screen, heard) = try show("at 1:30 stop", actions: [LoomHostTextAction(range: NSRange(location: 3, length: 4), id: "time", payload: .int(90))], in: source)
+        let place = view.rect(of: hosted)
         let time = CGPoint(x: place.midX, y: place.midY), far = CGPoint(x: place.minX + 2, y: place.midY)
         XCTAssertEqual(view.textAction(at: time)?.id, "time")
         XCTAssertEqual(view.textAction(at: time)?.cursor, "pointingHand")
@@ -4857,9 +4848,9 @@ final class DesktopStageTests: XCTestCase {
         screen.click(time)
         screen.click(time, button: 1)
         screen.move(far, held: false)
-        XCTAssertEqual(heard, ["enter time 90", "tap time 90", "menu time 90", "exit time 90"])
+        XCTAssertEqual(heard(), ["text enter time 90", "text tap time 90", "text menu time 90", "text exit time 90"])
         XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 0, y: 0, width: 20, height: 10))?.width, 20)
-        XCTAssertEqual(view.renderedImage(ofElement: "text", scale: 2)?.frame, place)
+        XCTAssertEqual(view.renderedImage(ofElement: "hosted", scale: 2)?.frame, place)
     }
 
     func testAnImageOfATextHasThePixelsOfTheScreen() throws {
