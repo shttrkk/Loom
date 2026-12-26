@@ -190,7 +190,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     glass::ask_renderer(now(), || window.gpu_specs().map(|specs| specs.is_software_emulated));
     stage::begin(bounds, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    surface::set_visible(window.is_visible());
+    surface::set_visible(window.is_visible() || SHOWN.with_borrow(Option::is_none));
     ACTIVE.set(window.is_window_active());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
@@ -1075,6 +1075,13 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         #[cfg(target_os = "windows")]
         super::web::moved();
     });
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    window
+        .observe_window_appearance(|window, _| {
+            panes::enter(window);
+            frame::color_title_bar(window);
+        })
+        .detach();
     report_presence(window);
     #[cfg(target_os = "linux")]
     {

@@ -1,10 +1,19 @@
+#[cfg(target_os = "windows")]
+use super::processes;
 use super::{carry, panes, window, wm};
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, Decorations, Hitbox, HitboxBehavior, Hsla, MouseButton, PathBuilder, Pixels, Point, ResizeEdge, Rgba, SharedString,
     TextAlign, TextRun, Tiling, TruncateFrom, Window, WindowButton, WindowButtonLayout, fill, font, outline, point, px, rgba, size,
 };
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::cell::{Cell, RefCell};
+#[cfg(target_os = "windows")]
+use winsafe::DwmAttr;
+
+#[cfg(target_os = "linux")]
+mod x11;
 
 const BAR: f32 = 36.;
 const GRIP: f32 = 5.;
@@ -34,6 +43,7 @@ pub struct Kept {
     shape: Option<Shape>,
     title: SharedString,
     color: u32,
+    dark: Option<bool>,
     hover: Option<Part>,
     held: Option<(Part, Point<Pixels>)>,
 }
@@ -43,6 +53,7 @@ thread_local! {
     static ASKED: Cell<bool> = const { Cell::new(false) };
     static TITLE_TEXT: RefCell<SharedString> = RefCell::default();
     static COLOR: Cell<u32> = const { Cell::new(0) };
+    static DARK: Cell<Option<bool>> = const { Cell::new(None) };
     static HOVER: Cell<Option<Part>> = const { Cell::new(None) };
     static HELD: Cell<Option<(Part, Point<Pixels>)>> = const { Cell::new(None) };
 }
@@ -51,6 +62,7 @@ pub fn swap(kept: &mut Kept) {
     kept.shape = SHAPE.replace(kept.shape);
     TITLE_TEXT.with_borrow_mut(|title| std::mem::swap(title, &mut kept.title));
     kept.color = COLOR.replace(kept.color);
+    kept.dark = DARK.replace(kept.dark);
     kept.hover = HOVER.replace(kept.hover);
     kept.held = HELD.replace(kept.held);
 }
@@ -233,14 +245,47 @@ pub fn hitboxes(window: &mut Window, cx: &App) -> Vec<(Hitbox, CursorStyle)> {
     zones.into_iter().map(|(bounds, style)| (window.insert_hitbox(bounds, HitboxBehavior::Normal), style)).collect()
 }
 
+fn is_light(Rgba { r, g, b, .. }: Rgba) -> bool {
+    0.299 * r + 0.587 * g + 0.114 * b > 0.5
+}
+
 fn ink(color: u32) -> (Hsla, Hsla) {
     let background = if color & 0xff == 0 { rgba(0xffffffff) } else { rgba(color | 0xff) };
-    let Rgba { r, g, b, .. } = background;
-    let text = if 0.299 * r + 0.587 * g + 0.114 * b > 0.5 { rgba(0x000000ff) } else { rgba(0xffffffff) };
+    let text = if is_light(background) { rgba(0x000000ff) } else { rgba(0xffffffff) };
     (background.into(), text.into())
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn follow_page(window: &Window) {
+    let color = COLOR.get();
+    if color & 0xff == 0 {
+        return;
+    }
+    let dark = Some(!is_light(rgba(color | 0xff)));
+    if DARK.replace(dark) != dark {
+        color_title_bar(window);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub fn color_title_bar(window: &Window) {
+    let (Some(dark), Ok(handle)) = (DARK.get(), HasWindowHandle::window_handle(window)) else { return };
+    match handle.as_raw() {
+        #[cfg(target_os = "windows")]
+        RawWindowHandle::Win32(handle) => {
+            if let Some(window) = processes::find(handle.hwnd.get() as u64) {
+                window.DwmSetWindowAttribute(DwmAttr::UseImmersiveDarkMode(dark)).ok();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        RawWindowHandle::Xcb(handle) => x11::color_title_bar(handle.window.get(), dark),
+        _ => {}
+    }
+}
+
 pub fn paint(hitboxes: &[(Hitbox, CursorStyle)], window: &mut Window, cx: &mut App) {
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    follow_page(window);
     let Some(shape) = shown() else { return };
     for (hitbox, style) in hitboxes {
         window.set_cursor_style(*style, hitbox);
@@ -398,6 +443,67 @@ mod tests {
         assert_eq!(places, [(WindowButton::Close, 6.), (WindowButton::Minimize, 834.), (WindowButton::Maximize, 870.)]);
         let narrow: Vec<_> = buttons(px(100.), layout).map(|(_, bounds)| f32::from(bounds.right())).collect();
         assert_eq!(narrow, [30., 58., 94.]);
+    }
+
+    #[cfg(all(target_os = "windows", feature = "capture"))]
+    #[test]
+    fn a_title_bar_that_windows_draws_is_as_dark_as_its_page_before_the_window_is_shown() {
+        use super::super::{media, window_handle::loom_window_handle};
+        use gpui::{AppContext, WindowAppearance, WindowOptions};
+        use std::time::Duration;
+        use winsafe::co::DWMWA;
+
+        const NIGHT: u32 = 0x18222dff;
+        const DAY: u32 = 0xffffffff;
+        thread_local! {
+            static SEEN: RefCell<Vec<[Option<bool>; 2]>> = RefCell::default();
+        }
+        extern "C" fn page(_: f32, _: f32, _: f32, _: f64) {
+            loom_host_frame_inset(c"Loom".into(), [NIGHT, DAY][panes::current() as usize]);
+        }
+        extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn key(_: u32, _: u32, _: u32) {}
+        fn see() {
+            let bars = [0, 1].map(|id| match processes::find(loom_window_handle(id))?.DwmGetWindowAttribute(DWMWA::USE_IMMERSIVE_DARK_MODE) {
+                Ok(DwmAttr::UseImmersiveDarkMode(dark)) => Some(dark),
+                _ => None,
+            });
+            SEEN.with_borrow_mut(|seen| seen.push(bars));
+        }
+
+        let _guard = media::tests::exclusive();
+        window::install_hooks(page, mouse, scroll, key);
+        gpui_platform::application().run(|cx| {
+            cx.spawn(async move |cx| {
+                let mut windows = Vec::new();
+                for _ in 0..2 {
+                    let options = WindowOptions { show: false, focus: false, ..Default::default() };
+                    windows.extend(cx.update(|cx| cx.open_window(options, window::screen)).await);
+                }
+                see();
+                for (window, color) in windows.into_iter().zip([DAY, NIGHT]) {
+                    let repainted = cx.update_window(window.into(), |_, window, cx| {
+                        panes::enter(window);
+                        COLOR.set(color);
+                        window.refresh();
+                        window.draw(cx).clear(cx);
+                    });
+                    repainted.unwrap();
+                }
+                see();
+                for appearance in [WindowAppearance::Dark, WindowAppearance::Light] {
+                    cx.update(|cx| cx.set_window_appearance(Some(appearance)));
+                    cx.background_executor().timer(Duration::from_millis(50)).await;
+                    see();
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        COLOR.set(0);
+        DARK.set(None);
+        assert_eq!(SEEN.take(), [[Some(true), Some(false)], [Some(false), Some(true)], [Some(false), Some(true)], [Some(false), Some(true)]]);
     }
 
     #[cfg(feature = "capture")]

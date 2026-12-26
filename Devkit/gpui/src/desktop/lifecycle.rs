@@ -95,6 +95,30 @@ pub fn run() {
     install_hooks();
     lost_surface_recycles();
     reset_probe();
+    install_hooks();
+    first_frame_comes_before_the_window();
+    reset_probe();
+}
+
+fn first_frame_comes_before_the_window() {
+    let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+    let handle = cx.open_window(size(px(RESIZED_WIDTH), px(RESIZED_HEIGHT)), |_, _| gpui::Empty);
+    cx.platform().window(handle.into()).unwrap().simulate_visibility_change(WindowVisibility::Hidden);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.replace_root(cx, window::screen_view);
+    })
+    .expect("put a screen into the hidden window");
+    for _ in 0..2 {
+        let drawn = cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.painted_quads().len()
+        });
+        assert!(drawn.expect("draw the hidden window") >= 2);
+        assert_eq!(FRAMES.get(), 1);
+    }
+    drop(cx);
+    assert_eq!(surface::live(), 0);
 }
 
 fn resize_keeps_layout() {
@@ -364,6 +388,15 @@ mod tests {
         reset_probe();
         install_hooks();
         resize_keeps_layout();
+        reset_probe();
+    }
+
+    #[test]
+    fn a_window_is_drawn_once_before_it_is_shown() {
+        let _guard = crate::desktop::media::tests::exclusive();
+        reset_probe();
+        install_hooks();
+        first_frame_comes_before_the_window();
         reset_probe();
     }
 
