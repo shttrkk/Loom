@@ -11,6 +11,7 @@ extension Palette {
     public init(_ theme: LoomTheme) throws {
         try self.init(file: nil, name: theme.isDark ? "Night" : "Day")
         adopt(theme.colors.compactMapValues(Ink.init), fonts: theme.fontSizes)
+        monochromeHostText = theme.hostTextContentFilter != nil
         write(in: theme.fontFamily?.id ?? "") { source, size, weight in
             guard let family = source == .host ? .current : theme.fontFamily, family != .system else { return nil }
             return FontSpec(family.font(size, weight: weight))
@@ -474,9 +475,9 @@ extension Screen: LoomViewSurface {
 
     private func hostedText(_ spans: Value) -> HostedText? {
         guard let found = hostingView?.hostText(spans) else { return nil }
-        if let known = hostedTexts[found.id], known.generation == found.generation { return known }
+        if let known = hostedTexts[found.id], known.generation == found.generation, known.monochrome == painter.palette.monochromeHostText { return known }
         if hostedTexts.count >= Self.hostedTextLimit { hostedTexts = [:] }
-        let made = HostedText(found.layout, generation: found.generation, palette: painter.palette)
+        let made = HostedText(found.layout, generation: found.generation, palette: painter.palette, monochrome: painter.palette.monochromeHostText)
         hostedTexts[found.id] = made
         return made
     }

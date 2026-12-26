@@ -68,6 +68,7 @@ public final class HostedText {
     }
 
     let generation: UInt64
+    let monochrome: Bool
     let text: String
     let character: (CGPoint) -> (nearest: Int, under: Int, isInside: Bool)
     let frames: (NSRange) -> [CGRect]
@@ -88,8 +89,9 @@ public final class HostedText {
     let emojiInk: Ink?
 
     #if LOOM_PORTABLE
-    init(_ layout: LoomHostTextLayout, generation: UInt64, palette: Palette) {
+    init(_ layout: LoomHostTextLayout, generation: UInt64, palette: Palette, monochrome: Bool = false) {
         self.generation = generation
+        self.monochrome = monochrome
         let string = layout.string as String
         text = string
         character = layout.character
@@ -114,13 +116,14 @@ public final class HostedText {
                     if piece.style.font.isItalic { span.flags |= 1 }
                     if piece.style.underline { span.flags |= 2 }
                     if piece.style.strikethrough { span.flags |= 4 }
+                    if monochrome { span.flags |= 16 }
                     return .letters(Piece(span: span, ink: piece.style.color.flatMap(Ink.init), x: Double(piece.frame.minX), baseline: Double(piece.baseline), line: piece.line,
                                           units: piece.range.location..<NSMaxRange(piece.range), isMark: piece.isMark))
                 }
             }
         }
         tiles = !layout.needsTiles ? nil : {
-            let tiles = LoomHostTextTiles(layout) { FlightPicture($0) }
+            let tiles = LoomHostTextTiles(layout, monochrome: monochrome) { FlightPicture($0) }
             return { visible, scale, ink in
                 tiles.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a))
             }
@@ -185,7 +188,7 @@ extension Painter {
     }
 
     private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
-        if look.tiles?.generation != text.generation { look.tiles = text.tiles.map { (text.generation, $0()) } }
+        if look.tiles?.generation != text.generation || look.tiles?.monochrome != text.monochrome { look.tiles = text.tiles.map { (text.generation, text.monochrome, $0()) } }
         guard let draw = look.tiles?.draw, let back = c.t.inverse else { return nil }
         var place = origin
         if c.t.isStraight {

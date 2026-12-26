@@ -198,6 +198,11 @@ final class HostedDecorationTests: XCTestCase {
         view.runtime.set("fade", .double(0.5))
         XCTAssertNotEqual(view.snapshotImage(scale: 1)?.pixels, image?.pixels)
         XCTAssertEqual(drawn, 3)
+        for (filter, expected) in [(LoomHostTextContentFilter(id: "mono") { _, _, _, _ in }, 4), (nil, 5)] as [(LoomHostTextContentFilter?, Int)] {
+            view.theme.hostTextContentFilter = filter
+            XCTAssertNotNil(view.snapshotImage(scale: 1))
+            XCTAssertEqual(drawn, expected)
+        }
     }
 
     func testReplayedRowsShowTheSameDecoratedTexts() throws {

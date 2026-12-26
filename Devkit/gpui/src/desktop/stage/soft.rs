@@ -122,7 +122,7 @@ enum Ink {
 enum Part {
     Quad(Bounds<Pixels>, Corners<Pixels>, Ink, f32, Hsla),
     Path(usize, Bounds<Pixels>, Ink),
-    Glyph { origin: [f32; 2], params: RenderGlyphParams, color: Hsla, zooms: bool },
+    Glyph { origin: [f32; 2], params: RenderGlyphParams, color: Hsla, zooms: bool, monochrome: bool },
     Shadow(Bounds<Pixels>, Corners<Pixels>, f32, Hsla),
     Picture(Bounds<Pixels>, Bounds<Pixels>, Corners<Pixels>, f32, Arc<RenderImage>),
     Turned(Rc<Turned>),
@@ -505,7 +505,7 @@ impl Group {
                             Mark::Rect(bounds, color) => {
                                 group.add(item.clip, bounds, Part::Quad(bounds, Corners::default(), Ink::Solid(color), 0., color));
                             }
-                            Mark::Glyph { origin, font_id, glyph_id, size, color, is_emoji } => {
+                            Mark::Glyph { origin, font_id, glyph_id, size, color, is_emoji, monochrome } => {
                                 let params = RenderGlyphParams {
                                     font_id,
                                     glyph_id,
@@ -517,7 +517,7 @@ impl Group {
                                     dilation: UNSMOOTHED_GLYPH,
                                 };
                                 let (side, [x, y]) = (f32::from(size), origin);
-                                group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color, zooms: *zooms });
+                                group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color, zooms: *zooms, monochrome });
                             }
                         }
                     }
@@ -684,9 +684,9 @@ impl Group {
                         key.extend(radii.map(f32::to_bits));
                     }
                 }
-                Part::Glyph { origin, params, color, .. } => {
+                Part::Glyph { origin, params, color, monochrome, .. } => {
                     key.extend([4, params.font_id.0 as u32, params.glyph_id.0, f32::from(params.font_size).to_bits()]);
-                    key.extend([grid(origin[0] - left), grid(origin[1] - top), u32::from(Rgba::from(*color))]);
+                    key.extend([grid(origin[0] - left), grid(origin[1] - top), u32::from(Rgba::from(*color)), u32::from(*monochrome)]);
                 }
             }
             ends(key.len());
@@ -969,7 +969,7 @@ impl Group {
                         map.draw_pixmap(x, y, sheet.as_ref(), &paint, Transform::identity(), rounds.as_ref().or(mask));
                     }
                 }
-                Part::Glyph { origin, params, color, .. } => {
+                Part::Glyph { origin, params, color, monochrome, .. } => {
                     let mut params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                     let is_emoji = params.is_emoji;
                     let mut at = [origin[0] - left, origin[1] - top].map(|v| (v * resolution).round() as i32);
@@ -978,7 +978,7 @@ impl Group {
                         params.subpixel_variant.x = variant;
                         at = [spot[0] - (left * resolution).round() as i32, spot[1] - (top * resolution).round() as i32];
                     }
-                    let Glyph { place, pixels, .. } = glyph(glyphs, params, *color)?;
+                    let Glyph { place, pixels, .. } = glyph(glyphs, params, *color, *monochrome)?;
                     let [gx, gy] = [at[0] + place.origin.x.0 - x, at[1] + place.origin.y.0 - y];
                     let clip_box = (!whole && glyph_rect_clip).then(|| {
                         let [cl, ct, cr, cb] = edges(&clip.intersect(&self.bounds));
@@ -1086,13 +1086,13 @@ fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> O
     Some(&source.map)
 }
 
-fn glyph(glyphs: &mut Glyphs, params: RenderGlyphParams, color: Hsla) -> Option<&Glyph> {
-    let ink = if params.is_emoji { 0 } else { u32::from(Rgba::from(color)) };
+fn glyph(glyphs: &mut Glyphs, params: RenderGlyphParams, color: Hsla, monochrome: bool) -> Option<&Glyph> {
+    let ink = if params.is_emoji { u32::from(monochrome) } else { u32::from(Rgba::from(color)) };
     let glyph = match glyphs.entry((params, ink)) {
         Entry::Occupied(known) => known.into_mut(),
         Entry::Vacant(new) => {
             let params = &new.key().0;
-            let (place, pixels) = if params.is_emoji { emoji(params)? } else { letter(params, color)? };
+            let (place, pixels) = if params.is_emoji { emoji(params, monochrome)? } else { letter(params, color)? };
             new.insert(Glyph { place, pixels, used: true })
         }
     };
@@ -1102,25 +1102,12 @@ fn glyph(glyphs: &mut Glyphs, params: RenderGlyphParams, color: Hsla) -> Option<
 
 fn letter(params: &RenderGlyphParams, color: Hsla) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
     if cfg!(target_os = "macos") {
-        return raster(params);
+        return text::raster(params);
     }
     let (place, mut pixels) = text::system()?.glyph_coverage(params, color).ok()?;
     let weights = weights(color);
     pixels.iter_mut().for_each(|pixel| *pixel = weights[usize::from(*pixel)]);
     Some((place, pixels))
-}
-
-fn raster(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
-    if params.font_size <= Pixels::ZERO {
-        return Some((Bounds::default(), Vec::new()));
-    }
-    let system = text::platform()?;
-    let place = system.glyph_raster_bounds(params).ok()?;
-    if place.is_empty() {
-        return Some((place, Vec::new()));
-    }
-    let (size, pixels) = system.rasterize_glyph(params, place).ok()?;
-    Some((Bounds::new(place.origin, size), pixels))
 }
 
 fn weights(color: Hsla) -> [u8; 256] {
@@ -1137,8 +1124,10 @@ fn weights(color: Hsla) -> [u8; 256] {
     })
 }
 
-fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
-    let (place, mut pixels) = raster(params)?;
+fn emoji_pixels(mut pixels: Vec<u8>, monochrome: bool) -> Vec<u8> {
+    if monochrome {
+        text::monochrome_bgra(&mut pixels);
+    }
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         let alpha = u16::from(pixel[3]);
@@ -1146,7 +1135,12 @@ fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> 
             *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
         }
     }
-    Some((place, pixels))
+    pixels
+}
+
+fn emoji(params: &RenderGlyphParams, monochrome: bool) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    let (place, pixels) = text::raster(params)?;
+    Some((place, emoji_pixels(pixels, monochrome)))
 }
 
 fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], opacity: f32, view: Transform, mask: Option<&Mask>, cells: &[[i32; 4]]) {
@@ -4105,6 +4099,39 @@ mod tests {
         assert_eq!(STAGE.with_borrow(|s| s.layers.canvases.len()), 1);
         reset();
     }
+
+    #[test]
+    fn monochrome_emoji_pixels_turn_grey_without_touching_letters_or_keys() {
+        let raw = vec![0, 0, 255, 255, 0, 255, 0, 128, 255, 0, 0, 255, 10, 120, 240, 200];
+        let mono = emoji_pixels(raw.clone(), true);
+        let colored = emoji_pixels(raw, false);
+        assert_eq!(mono, vec![76, 76, 76, 255, 75, 75, 75, 128, 29, 29, 29, 255, 112, 112, 112, 200]);
+        assert_eq!(colored[..4], [255, 0, 0, 255]);
+        assert_eq!(colored[4..8], [0, 128, 0, 128]);
+        let mut map = Pixmap::new(6, 1).unwrap();
+        overlay(&mut map, [0, 0], 4, &mono, 1., None, None);
+        cover(&mut map, [4, 0], 1, &[255], channels(rgba(0xff0000ff).into()), None, None);
+        assert_eq!(&map.data()[0..4], &[76, 76, 76, 255]);
+        assert_eq!(&map.data()[16..20], &[255, 0, 0, 255]);
+        let params = RenderGlyphParams {
+            font_id: gpui::FontId(1),
+            glyph_id: gpui::GlyphId(1),
+            font_size: px(16.),
+            subpixel_variant: point(0, 0),
+            scale_factor: 1.,
+            is_emoji: true,
+            subpixel_rendering: false,
+            dilation: UNSMOOTHED_GLYPH,
+        };
+        let key_for = |monochrome: bool| {
+            let mut group = Group { fit_pixels: false, is_sharp: true, lacks_steps: false, is_partial: false, start: None, parts: Vec::new(), areas: Vec::new(), bounds: Bounds::default() };
+            group.add(boundless(), rect(0., 0., 20., 20.), Part::Glyph { origin: [4., 16.], params: params.clone(), color: rgba(0x000000ff).into(), zooms: false, monochrome });
+            let mut key = Vec::new();
+            group.write_key(&mut key, 1., 0., &[]);
+            key
+        };
+        assert_ne!(key_for(false), key_for(true));
+    }
 }
 
 #[cfg(all(test, feature = "capture"))]
@@ -4208,6 +4235,29 @@ mod shots {
             assert!(gap(&upright, &page()) > 60);
             assert!(gap(&aside, &rotate90(&upright)) <= 3, "{}", gap(&aside, &rotate90(&upright)));
         }
+    }
+
+    #[test]
+    fn a_turned_monochrome_emoji_is_grey_beside_a_colored_one() {
+        fn scene() {
+            quad(0., 0., 90., 0xffffffff);
+            assert!(loom_turn_begin());
+            for (flags, x) in [(0, 8.), (16, 50.)] {
+                loom_text_begin();
+                loom_text_span(c"\u{1f44b}".into(), c".SystemUIFont".into(), 24., 400., flags, 0x102030ff, 0., 0.);
+                loom_text_line(0, u32::MAX, false, 0, 0);
+                loom_text_paint(loom_text_end(), 0, x, 40., 1., 1., false, 0);
+            }
+            assert!(loom_turn_end(0., 1., -1., 0., 90., 0., 1.));
+        }
+        let picture = shot("emoji-beside-grey", 90., scene);
+        let (mut colors, mut darkest) = ([0, 0], 255);
+        for (_, y, pixel) in picture.enumerate_pixels() {
+            let ([red, green, blue, _], side) = (pixel.0, usize::from(y >= picture.height() / 2));
+            colors[side] = colors[side].max(red.max(green).max(blue) - red.min(green).min(blue));
+            darkest = if side == 1 { darkest.min(green) } else { darkest };
+        }
+        assert!(colors[0] > 60 && colors[1] <= 1 && darkest < 200, "{colors:?} {darkest}");
     }
 
     #[test]

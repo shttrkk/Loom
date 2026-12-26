@@ -178,9 +178,9 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         XCTAssertNil(try shown().hostedMorph)
     }
 
-    private func picture(from old: LoomHostTextLayout, to new: LoomHostTextLayout, at time: Double) throws -> TestPNG.Picture {
+    private func picture(from old: LoomHostTextLayout, to new: LoomHostTextLayout, at time: Double, monochrome: Bool = false) throws -> TestPNG.Picture {
         let stage = try PaintStage("state text = \"old\"\nVStack(spacing: 0, alignment: .leading) { Text(spans: [[\"text\": text]]).contentTransition(\"textMorph\"); Spacer() }.fillWidth().fillHeight()", CGSize(width: 200, height: 120))
-        let texts = [old, new].enumerated().map { HostedText($0.element, generation: UInt64($0.offset + 1), palette: stage.painter.palette) }
+        let texts = [old, new].enumerated().map { HostedText($0.element, generation: UInt64($0.offset + 1), palette: stage.painter.palette, monochrome: monochrome) }
         var shown = texts[0]
         stage.painter.type.hostedText = { _ in shown }
         stage.painter.changingNodes = stage.session.runtime.document.contentTransitionNodes
@@ -205,6 +205,11 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         let middle = try end(old, new, at: 1.04)
         XCTAssertGreaterThan(middle, before + 3)
         XCTAssertLessThan(middle, after - 3)
+    }
+
+    func testAnEmojiStaysGreyWhileTheWordsMorph() throws {
+        let rgba = try picture(from: layout("at nine 👋"), to: layout("at about nine 👋"), at: 1.04, monochrome: true).rgba
+        XCTAssertFalse(stride(from: 0, to: rgba.count, by: 4).contains { Int(rgba[$0]) - Int(rgba[$0 + 2]) > 40 })
     }
 
     func testAMarkUnderTheOldTextFadesAway() throws {

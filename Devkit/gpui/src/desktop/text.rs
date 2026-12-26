@@ -1,7 +1,7 @@
 use super::stages;
 use gpui::{
-    App, Bounds, DecorationRun, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
-    SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
+    App, Bounds, Corners, DecorationRun, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, RenderGlyphParams, RenderImage,
+    ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString, SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{
     CodePointMapData,
@@ -25,6 +25,9 @@ const MAX_TEXT: usize = 1 << 20;
 const RASTER_STEPS: f32 = 4.;
 const EMOJI_STEPS: f32 = 2.;
 const SHORT_LINE: usize = 6;
+const MONOCHROME_FLAG: u32 = 16;
+const MONO_EMOJI_IDLE_FRAMES: u32 = 30;
+const MAX_MONO_EMOJI_BYTES: usize = 4 << 20;
 
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -34,6 +37,7 @@ struct Style {
     gap: f32,
     underline: bool,
     strike: bool,
+    monochrome: bool,
     kern: f32,
     attachment: Option<f32>,
 }
@@ -270,6 +274,13 @@ impl Part {
     }
 }
 
+struct MonochromeEmoji {
+    place: Bounds<DevicePixels>,
+    image: Option<Arc<RenderImage>>,
+    bytes: usize,
+    idle: u32,
+}
+
 #[derive(Default)]
 struct State {
     system: Option<Rc<WindowTextSystem>>,
@@ -285,6 +296,9 @@ struct State {
     blocks: HashMap<u32, Rc<Block>>,
     sources: HashMap<u64, Vec<u32>>,
     texts: HashMap<u64, u32>,
+    monochrome_emoji: HashMap<RenderGlyphParams, MonochromeEmoji>,
+    monochrome_emoji_bytes: usize,
+    retired_emoji: Vec<Arc<RenderImage>>,
     next: u32,
 }
 
@@ -363,6 +377,111 @@ pub fn reset() {
     });
 }
 
+pub(super) fn sweep(mut retire: impl FnMut(Arc<RenderImage>)) {
+    let retired = STATE.with_borrow_mut(|s| {
+        let mut retired = std::mem::take(&mut s.retired_emoji);
+        s.monochrome_emoji.retain(|_, emoji| {
+            emoji.idle += 1;
+            if emoji.idle <= MONO_EMOJI_IDLE_FRAMES {
+                return true;
+            }
+            s.monochrome_emoji_bytes = s.monochrome_emoji_bytes.saturating_sub(emoji.bytes);
+            if let Some(image) = emoji.image.take() {
+                retired.push(image);
+            }
+            false
+        });
+        retired
+    });
+    retired.into_iter().for_each(&mut retire);
+}
+
+pub(super) fn monochrome_bgra(pixels: &mut [u8]) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let y = ((u32::from(pixel[0]) * 117 + u32::from(pixel[1]) * 601 + u32::from(pixel[2]) * 306 + 512) >> 10) as u8;
+        pixel[0] = y;
+        pixel[1] = y;
+        pixel[2] = y;
+    }
+}
+
+pub(super) fn raster(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    if params.font_size <= Pixels::ZERO {
+        return Some((Bounds::default(), Vec::new()));
+    }
+    let system = platform()?;
+    let place = system.glyph_raster_bounds(params).ok()?;
+    if place.is_empty() {
+        return Some((place, Vec::new()));
+    }
+    let (size, pixels) = system.rasterize_glyph(params, place).ok()?;
+    Some((Bounds::new(place.origin, size), pixels))
+}
+
+fn monochrome_emoji(params: RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Arc<RenderImage>)> {
+    if let Some(found) = STATE.with_borrow_mut(|s| {
+        s.monochrome_emoji.get_mut(&params).map(|emoji| {
+            emoji.idle = 0;
+            emoji.image.clone().map(|image| (emoji.place, image))
+        })
+    }) {
+        return found;
+    }
+    let (place, mut pixels) = raster(&params)?;
+    let (width, height) = (place.size.width.0, place.size.height.0);
+    let bytes = pixels.len();
+    let image = if width > 0 && height > 0 {
+        monochrome_bgra(&mut pixels);
+        super::image_cache::straight(width as u32, height as u32, pixels)
+    } else {
+        None
+    };
+    let drawn = image.clone().map(|image| (place, image));
+    STATE.with_borrow_mut(|s| {
+        if s.monochrome_emoji_bytes + bytes > MAX_MONO_EMOJI_BYTES {
+            s.monochrome_emoji.retain(|_, emoji| {
+                if emoji.idle == 0 {
+                    return true;
+                }
+                s.monochrome_emoji_bytes = s.monochrome_emoji_bytes.saturating_sub(emoji.bytes);
+                if let Some(old) = emoji.image.take() {
+                    s.retired_emoji.push(old);
+                }
+                false
+            });
+        }
+        if s.monochrome_emoji_bytes + bytes <= MAX_MONO_EMOJI_BYTES {
+            s.monochrome_emoji_bytes += bytes;
+            s.monochrome_emoji.insert(params, MonochromeEmoji { place, image, bytes, idle: 0 });
+        } else if let Some(image) = image {
+            s.retired_emoji.push(image);
+        }
+    });
+    drawn
+}
+
+fn paint_monochrome_emoji(at: Point<Pixels>, font: FontId, glyph_id: GlyphId, side: Pixels, window: &mut Window) -> gpui::Result<()> {
+    let scale_factor = window.scale_factor();
+    let params = RenderGlyphParams {
+        font_id: font,
+        glyph_id,
+        font_size: side,
+        subpixel_variant: Default::default(),
+        scale_factor,
+        is_emoji: true,
+        subpixel_rendering: false,
+        dilation: 0,
+    };
+    let Some((place, image)) = monochrome_emoji(params) else { return Ok(()) };
+    let x = (f32::from(window.pixel_snap(at.x)) * scale_factor).round() + place.origin.x.0 as f32;
+    let y = (f32::from(window.pixel_snap(at.y)) * scale_factor).round() + place.origin.y.0 as f32;
+    let bounds = Bounds::new(
+        point(px(x / scale_factor), px(y / scale_factor)),
+        size(px(place.size.width.0 as f32 / scale_factor), px(place.size.height.0 as f32 / scale_factor)),
+    );
+    window.paint_image(bounds, bounds, Corners::default(), image, 0, false)
+}
+
 fn f32_key(value: f32) -> u32 {
     if value == 0. { 0 } else { value.to_bits() }
 }
@@ -384,7 +503,7 @@ fn text_key(text: &str, spans: &[Span], base: &Style) -> u64 {
     text.hash(&mut hasher);
     for (end, style) in spans.iter().map(|span| (span.range.end, &span.style)).chain([(text.len(), base)]) {
         let Hsla { h, s, l, a } = style.color;
-        (end, [style.size, style.font.weight.0, h, s, l, a].map(f32_key)).hash(&mut hasher);
+        (end, style.monochrome, [style.size, style.font.weight.0, h, s, l, a].map(f32_key)).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -1688,7 +1807,7 @@ fn placed_bar([left, right, top, bottom]: [f32; 4], x: f32, baseline: f32, scale
 
 pub enum Mark {
     Rect(Bounds<Pixels>, Hsla),
-    Glyph { origin: [f32; 2], font_id: FontId, glyph_id: GlyphId, size: Pixels, color: Hsla, is_emoji: bool },
+    Glyph { origin: [f32; 2], font_id: FontId, glyph_id: GlyphId, size: Pixels, color: Hsla, is_emoji: bool, monochrome: bool },
 }
 
 impl Block {
@@ -1719,6 +1838,7 @@ impl Block {
                         size: px(style.size * scale),
                         color: ink.unwrap_or(style.color).opacity(opacity),
                         is_emoji: glyph.is_emoji,
+                        monochrome: style.monochrome,
                     });
                 }
             }
@@ -1787,7 +1907,14 @@ impl Block {
             let size = s.styles[0].1.size * scale;
             let uniform = ink.or_else(|| (s.styles.len() == 1).then_some(s.styles[0].1.color)).map(|color| color.opacity(opacity));
             for run in part.runs(layout) {
-                for glyphs in part.glyphs(run).chunk_by(|a, b| !zooms || a.is_emoji == b.is_emoji) {
+                for glyphs in part.glyphs(run).chunk_by(|a, b| s.is_monochrome_emoji(a) == s.is_monochrome_emoji(b) && (!zooms || a.is_emoji == b.is_emoji)) {
+                    if s.is_monochrome_emoji(&glyphs[0]) {
+                        letters.paint(window, cx);
+                        for glyph in glyphs {
+                            s.paint_glyph(run.font_id, glyph, x, baseline, scale, zooms, opacity, ink, window);
+                        }
+                        continue;
+                    }
                     let emoji = glyphs[0].is_emoji;
                     let side = raster_size(size, zooms, emoji, device);
                     if side != letters.line.font_size {
@@ -1872,6 +1999,10 @@ impl Letters {
 }
 
 impl Segment {
+    fn is_monochrome_emoji(&self, glyph: &ShapedGlyph) -> bool {
+        glyph.is_emoji && self.style(glyph.index).monochrome
+    }
+
     fn glyph_spot(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, side: Pixels, device: f32) -> Point<Pixels> {
         let gx = self.x + f32::from(glyph.position.x);
         let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
@@ -1888,7 +2019,13 @@ impl Segment {
         let result = if !glyph.is_emoji {
             window.paint_glyph(at, font, glyph.id, side, color)
         } else if color.a > 0. {
-            window.with_element_opacity(Some(color.a), |window| window.paint_emoji(at, font, glyph.id, side))
+            window.with_element_opacity(Some(color.a), |window| {
+                if style.monochrome {
+                    paint_monochrome_emoji(at, font, glyph.id, side, window)
+                } else {
+                    window.paint_emoji(at, font, glyph.id, side)
+                }
+            })
         } else {
             Ok(())
         };
@@ -2012,6 +2149,7 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
         gap: finite(gap).max(0.),
         underline: flags & 2 != 0,
         strike: flags & 4 != 0,
+        monochrome: flags & MONOCHROME_FLAG != 0,
         kern,
         attachment: None,
     }
@@ -2081,6 +2219,7 @@ pub fn loom_text_attachment(text: char_p::Ref<'_>, size: f32, width: f32, gap: f
             gap: finite(gap).max(0.),
             underline: false,
             strike: false,
+            monochrome: false,
             kern: 0.,
             attachment: Some(finite(width).max(0.)),
         },
@@ -2434,7 +2573,7 @@ pub mod tests {
     fn style(weight: f32, kern: f32) -> Style {
         let mut font = font(".SystemUIFont");
         font.weight = FontWeight(weight);
-        Style { font, size: 13., color: rgba(255).into(), gap: 0., underline: false, strike: false, kern, attachment: None }
+        Style { font, size: 13., color: rgba(255).into(), gap: 0., underline: false, strike: false, monochrome: false, kern, attachment: None }
     }
 
     fn rows(text: &str, width: usize) -> Vec<Row> {
@@ -3273,6 +3412,7 @@ pub mod tests {
             gap: 0.,
             underline: false,
             strike: false,
+            monochrome: false,
             kern,
             attachment: None,
         };
@@ -4050,7 +4190,7 @@ pub mod tests {
         let make_style = |family: &str, size: f32, weight: f32, gap: f32, kern: f32| {
             let mut f = font(SharedString::from(family.to_owned()));
             f.weight = FontWeight(weight);
-            Style { font: f, size, color: rgba(255).into(), gap, underline: false, strike: false, kern, attachment: None }
+            Style { font: f, size, color: rgba(255).into(), gap, underline: false, strike: false, monochrome: false, kern, attachment: None }
         };
         let reference = |shaper: &Shaper<'_>, row: &Row| {
             let rtl = shaper.opens_right_to_left(row.range.start);
@@ -4227,6 +4367,49 @@ pub mod tests {
         let shaper = Shaper::new(system, text, &spans);
         let start = text.find('\n').unwrap() + 1;
         shaper.line(&Row { range: start..text.len(), cut: None }, st)
+    }
+
+    #[test]
+    fn monochrome_bgra_uses_bt601_and_keeps_alpha() {
+        let mut pixels = vec![0, 0, 255, 255, 0, 255, 0, 128, 255, 0, 0, 64, 10, 120, 240, 200];
+        monochrome_bgra(&mut pixels);
+        assert_eq!(pixels, vec![76, 76, 76, 255, 150, 150, 150, 128, 29, 29, 29, 64, 143, 143, 143, 200]);
+        let mut greys: Vec<u8> = (0u8..=255).flat_map(|v| [v, v, v, v]).collect();
+        let expected = greys.clone();
+        monochrome_bgra(&mut greys);
+        assert_eq!(greys, expected);
+    }
+
+    #[test]
+    fn monochrome_flag_separates_cached_blocks_and_marks() {
+        reset();
+        install_bundled();
+        let make = |flags: u32| {
+            loom_text_begin();
+            loom_text_span(c"a \u{1f44b}".into(), c".SystemUIFont".into(), 16., 400., flags, 0xff0000ff, 0., 0.);
+            loom_text_line(0, u32::MAX, false, 0, 0);
+            loom_text_end()
+        };
+        let marks_mono = |id: u32| {
+            block(id).unwrap().marks(0, 0., 16., 1., 1., None).unwrap().into_iter().filter_map(|mark| match mark {
+                Mark::Glyph { monochrome, .. } => Some(monochrome),
+                Mark::Rect(..) => None,
+            }).collect::<Vec<_>>()
+        };
+        let colored = make(0);
+        let mono = make(MONOCHROME_FLAG);
+        let restored = make(0);
+        assert_ne!(colored, mono);
+        assert!(Rc::ptr_eq(&block(colored).unwrap(), &block(restored).unwrap()));
+        let colored_marks = marks_mono(colored);
+        assert!(!colored_marks.is_empty());
+        assert!(colored_marks.iter().all(|&m| !m));
+        assert_eq!(marks_mono(mono), vec![true; colored_marks.len()]);
+        assert_eq!(marks_mono(restored), colored_marks);
+        for id in [colored, mono, restored] {
+            loom_text_free(id);
+        }
+        reset();
     }
 }
 
@@ -4489,5 +4672,106 @@ mod painted_emoji_tests {
         assert!(!right_to_left("Привет мир 🙂"));
         assert!(right_to_left("שלום"));
         assert!(right_to_left("hello مرحبا"));
+    }
+
+    #[test]
+    fn monochrome_emoji_turn_grey_while_letters_keep_color() {
+        struct LineView {
+            text: &'static CStr,
+            flags: u32,
+            color: u32,
+            opacity: f32,
+            kern: f32,
+        }
+
+        impl Render for LineView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let LineView { text, flags, color, opacity, kern } = *self;
+                let paint = move |_, _, window: &mut Window, cx: &mut App| {
+                    window.paint_quad(fill(Bounds::new(point(px(0.), px(0.)), size(px(220.), px(40.))), rgba(0xffffffff)));
+                    install(window.text_system().clone());
+                    loom_text_begin();
+                    loom_text_span(text.into(), c".SystemUIFont".into(), 20., 400., flags, color, 0., kern);
+                    loom_text_line(0, u32::MAX, false, 0, 0);
+                    let id = loom_text_end();
+                    if let Some(block) = block(id) {
+                        block.paint(0, 4., 28., 1., false, opacity, None, window, cx);
+                    }
+                    loom_text_free(id);
+                };
+                canvas(|_, _, _| {}, paint).size_full()
+            }
+        }
+
+        let platform = gpui_platform::current_text_system();
+        install_platform(platform.clone());
+        let render = |text, flags, color, opacity, kern| {
+            let mut cx = TestAppContext::builder().with_text_system(platform.clone()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+            let window = cx.open_headless_window(size(px(220.), px(40.)), |_, cx| cx.new(|_| LineView { text, flags, color, opacity, kern })).unwrap();
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            cx.capture_screenshot(window.into()).unwrap().pixels().to_vec()
+        };
+        let spread = |[blue, green, red, _]: &[u8; 4]| blue.max(green).max(red) - blue.min(green).min(red);
+        let has_color = |shot: &[[u8; 4]]| shot.iter().any(|pixel| spread(pixel) > 15);
+        let is_grey = |shot: &[[u8; 4]]| shot.iter().all(|pixel| spread(pixel) <= 1);
+        let has_red = |shot: &[[u8; 4]]| shot.iter().any(|[blue, green, red, _]| *red > blue.max(green).saturating_add(40));
+        let luma = |[blue, green, red, _]: &[u8; 4]| ((u32::from(*blue) * 117 + u32::from(*green) * 601 + u32::from(*red) * 306 + 512) >> 10) as u8;
+
+        let blank = render(c" ", 0, 0x000000ff, 1., 0.);
+        for (text, kern) in [(c"\u{1f44b}", 0.), (c"\u{1f44b}\u{1f44b}\u{1f44b}\u{1f44b}\u{1f44b}\u{1f44b}", 0.), (c"MMMMM\u{1f44b}", -14.)] {
+            let colored = render(text, 0, 0x000000ff, 1., kern);
+            let mono = render(text, MONOCHROME_FLAG, 0x000000ff, 1., kern);
+            assert!(has_color(&colored));
+            assert_ne!(mono, blank);
+            assert!(is_grey(&mono));
+            assert!(mono.iter().zip(&colored).all(|(grey, pixel)| grey[0].abs_diff(luma(pixel)) <= 2), "{text:?}");
+            assert_eq!(render(text, 0, 0x000000ff, 1., kern), colored);
+        }
+        let full = render(c"\u{1f44b}", MONOCHROME_FLAG, 0x000000ff, 1., 0.);
+        let faded = render(c"\u{1f44b}", MONOCHROME_FLAG, 0x000000ff, 0.5, 0.);
+        assert_ne!(faded, blank);
+        assert_ne!(faded, full);
+        assert!(is_grey(&faded));
+        for mixed in [c"R \u{1f44b}", c"Red letters \u{1f44b} end"] {
+            let painted = render(mixed, MONOCHROME_FLAG, 0xff0000ff, 1., 0.);
+            assert!(has_red(&painted));
+            assert_ne!(painted, render(mixed, 0, 0xff0000ff, 1., 0.));
+        }
+        reset();
+    }
+
+    #[test]
+    fn grey_emoji_are_dropped_after_they_leave_and_stay_under_the_limit() {
+        use crate::desktop::stage::sweep;
+
+        let platform = gpui_platform::current_text_system();
+        install_platform(platform.clone());
+        let mut cx = TestAppContext::builder().with_text_system(platform).build();
+        cx.add_empty_window().update(|window, cx| {
+            install(window.text_system().clone());
+            loom_text_begin();
+            loom_text_span(c"\u{1f44b}".into(), c".SystemUIFont".into(), 20., 400., MONOCHROME_FLAG, 0x000000ff, 0., 0.);
+            loom_text_line(0, u32::MAX, false, 0, 0);
+            let marks = block(loom_text_end()).unwrap().marks(0, 0., 16., 1., 1., None).unwrap();
+            let Some(&Mark::Glyph { font_id, glyph_id, .. }) = marks.first() else { panic!() };
+            let is_drawn = |side: f32| {
+                let subpixel_variant = Default::default();
+                monochrome_emoji(RenderGlyphParams { font_id, glyph_id, font_size: px(side), subpixel_variant, scale_factor: 1., is_emoji: true, subpixel_rendering: false, dilation: 0 }).is_some()
+            };
+            let kept = || STATE.with_borrow(|s| (s.monochrome_emoji.len(), s.monochrome_emoji_bytes));
+            assert!(is_drawn(20.));
+            for _ in 0..MONO_EMOJI_IDLE_FRAMES {
+                sweep(cx, window);
+            }
+            assert_eq!(kept().0, 1);
+            sweep(cx, window);
+            assert_eq!(kept(), (0, 0));
+            assert!((0..200).all(|step| is_drawn(100. + step as f32 * 0.25)));
+            assert!(kept().0 < 200 && kept().1 <= MAX_MONO_EMOJI_BYTES, "{:?}", kept());
+            sweep(cx, window);
+            assert!(is_drawn(150.));
+            assert_eq!(kept().0, 1);
+        });
+        reset();
     }
 }

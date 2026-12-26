@@ -96,13 +96,13 @@ final class LoomBitmapContext: LoomDrawingContext {
     func clear(_ rect: CGRect) { paint(.clear(rect), device) }
     func draw(_ image: LoomPixelImage, in rect: CGRect) { paint(.image(image, rect, state.quality), device) }
 
-    func draw(_ text: LoomHostTextLayout?, at origin: CGPoint, color: LoomColor = .black, in area: CGRect? = nil) {
+    func draw(_ text: LoomHostTextLayout?, at origin: CGPoint, color: LoomColor = .black, in area: CGRect? = nil, monochrome: Bool = false) {
         let device = device, scale = device.a, point = origin.applying(device), page = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
         let box = area.map { $0.applying(device).integral.intersection(page) } ?? page
         guard !box.isEmpty else { return }
         guard let text, scale > 0, device.d == scale, device.b == 0, device.c == 0,
               let image = (LoomPictureBackends.current as? LoomTextPictureBackend)?.image(
-                  of: [LoomPlacedText(layout: text, origin: CGPoint(x: (point.x - box.minX) / scale, y: (point.y - box.minY) / scale), color: color)],
+                  of: [LoomPlacedText(layout: text, origin: CGPoint(x: (point.x - box.minX) / scale, y: (point.y - box.minY) / scale), color: color, monochrome: monochrome)],
                   width: Int(box.width), height: Int(box.height), scale: scale)
         else { return isWhole = false }
         paint(.image(image, CGRect(x: box.minX, y: page.height - box.maxY, width: box.width, height: box.height), .none), flip)

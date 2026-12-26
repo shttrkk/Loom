@@ -34,25 +34,18 @@ public struct Ink: Hashable {
 
     func mixed(_ o: Ink, _ t: Double) -> Ink { Ink(r + (o.r - r) * t, g + (o.g - g) * t, b + (o.b - b) * t, a + (o.a - a) * t) }
 
-    var hsb: (h: Double, s: Double, b: Double) {
-        let c = LoomHSBColor(red: r, green: g, blue: b)
-        return (c.hue, c.saturation, c.brightness)
-    }
-
     public init(h: Double, s: Double, v: Double, a: Double) {
         let c = LoomHSBColor(hue: h, saturation: s, brightness: v).rgb
         self.init(c.red, c.green, c.blue, a)
     }
 
-    private init(_ c: SIMD4<Double>) { self.init(c.x, c.y, c.z, c.w) }
-    private var components: SIMD4<Double> { SIMD4(r, g, b, a) }
+    fileprivate init(_ c: SIMD4<Double>) { self.init(c.x, c.y, c.z, c.w) }
+    fileprivate var components: SIMD4<Double> { SIMD4(r, g, b, a) }
     init(_ c: [Double]) { self.init(c[0], c[1], c[2], c[3]) }
     var channels: [Double] { [r, g, b, a] }
 
     func shaded(_ k: Double) -> Ink { Ink(ColorRef.scaledBrightness(components, k)) }
     func mixedPremultiplied(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.mixedComponents(components, o.components, t)) }
-    func blended(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.blendedComponents(components, o.components, t)) }
-    func blendedHSB(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.blendedHSBComponents(components, o.components, t)) }
 }
 
 public struct Face: Hashable {
@@ -103,6 +96,7 @@ public struct Palette {
     private(set) var fonts = LoomThemeFonts.styles
     private(set) var family = ""
     private var appFont: (LoomThemeFonts.Source, _ size: CGFloat, LoomFontWeight) -> FontSpec? = { _, _, _ in nil }
+    var monochromeHostText = false
     public let isDark: Bool
     var baseGlassTint: (_ appearance: String?) -> Ink? = { _ in nil }
     var wallpaper: () -> (mode: LoomWallpaperMode?, phase: Int) = { (nil, 0) }
@@ -173,7 +167,7 @@ public struct Palette {
 
     var identity: Int {
         LoomThemeIdentity.hash(colors: colors, fontSizes: fonts, nativeFonts: [:] as [String: Int], isDark: isDark,
-                               filter: nil as Int?, family: family) { (4, [CGFloat($0.r), CGFloat($0.g), CGFloat($0.b), CGFloat($0.a)]) }
+                               filter: monochromeHostText ? Optional(1) : nil, family: family) { (4, [CGFloat($0.r), CGFloat($0.g), CGFloat($0.b), CGFloat($0.a)]) }
     }
 
     static let system = ".SystemUIFont"
@@ -219,8 +213,8 @@ extension Palette: LoomColorLookup {
     public func opaque(_ color: Ink, alpha: Double) -> Ink { color.opaque(alpha) }
     public func shaded(_ color: Ink, by factor: Double) -> Ink? { color.shaded(factor) }
     public func mixed(_ from: Ink, _ to: Ink, at fraction: Double) -> Ink? { from.mixedPremultiplied(to, fraction) }
-    public func blended(_ from: Ink, _ to: Ink, at fraction: Double) -> Ink? { from.blended(to, fraction) }
-    public func blendedHSB(_ from: Ink, _ to: Ink, at fraction: Double) -> Ink? { from.blendedHSB(to, fraction) }
+    public func blended(_ from: Ink, _ to: Ink, at fraction: Double) -> Ink? { Ink(ColorRef.blendedComponents(from.components, to.components, fraction)) }
+    public func blendedHSB(_ from: Ink, _ to: Ink, at fraction: Double) -> Ink? { Ink(ColorRef.blendedHSBComponents(from.components, to.components, fraction)) }
     public func missing(_ token: String) { Log.missing("color", token) }
 }
 

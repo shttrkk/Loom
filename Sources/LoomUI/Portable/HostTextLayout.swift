@@ -229,18 +229,16 @@ public struct LoomHostTextLayout {
         glyphInk ?? LoomHostGlyphInk(LoomEmbeddedText.inkBounds(lines: lines, origins: origins))
     }
 
-    public func withGlyphInk(_ ink: LoomHostGlyphInk) -> Self {
+    private func changed(_ change: (inout Self) -> Void) -> Self {
         var result = self
-        result.glyphInk = ink
+        change(&result)
         return result
     }
 
+    public func withGlyphInk(_ ink: LoomHostGlyphInk) -> Self { changed { $0.glyphInk = ink } }
+
     public func withLinks(_ links: [(range: NSRange, target: String)], paletteIdentity identity: Int) -> Self {
-        var result = self
-        result.links = supported ? links : []
-        result.paletteIdentity = identity
-        result.usesFixedColors = false
-        return result
+        withPaletteIdentity(identity).changed { $0.links = supported ? links : [] }
     }
 
     public func withFills(_ fills: [(rect: CGRect, color: LoomColor)], backgroundFills: [(rect: CGRect, color: LoomColor)] = []) -> Self {
@@ -302,23 +300,12 @@ public struct LoomHostTextLayout {
     }
 
     public func withSelectionGeometry(_ geometry: LoomHostTextDecoration.SelectionGeometry) -> Self {
-        guard supported else { return self }
-        var result = self
-        result.selectionGeometry = geometry
-        return result
+        supported ? changed { $0.selectionGeometry = geometry } : self
     }
 
-    public func withRectangularSelection() -> Self {
-        var result = self
-        result.usesRectangularSelection = true
-        return result
-    }
+    public func withRectangularSelection() -> Self { changed { $0.usesRectangularSelection = true } }
 
-    public func withFixedColors() -> Self {
-        var result = self
-        result.usesFixedColors = true
-        return result
-    }
+    public func withFixedColors() -> Self { changed { $0.usesFixedColors = true } }
 
     func matchesPalette(_ identity: Int) -> Bool {
         usesFixedColors || paletteIdentity == identity

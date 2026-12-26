@@ -48,7 +48,7 @@ extension PicturePixels: LoomTextPictureBackend {
     func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? {
         guard Thread.isMainThread, let palette, let type = try? Typesetter(palette: palette, images: Images(icons: nil, media: nil)) else { return nil }
         let drawn = PictureSheet().draw(CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale), scale: Double(scale)) { canvas in
-            for text in texts { HostedText(text.layout, generation: 0, palette: palette).draw(on: canvas, at: text.origin, type: type, current: Ink(text.color) ?? Ink(0, 0, 0)) }
+            for text in texts { HostedText(text.layout, generation: 0, palette: palette, monochrome: text.monochrome).draw(on: canvas, at: text.origin, type: type, current: Ink(text.color) ?? Ink(0, 0, 0)) }
         }
         guard case let .drawn(columns, rows, texels) = drawn else { return nil }
         return Self.picture(texels, columns: columns, rows: rows, width: width, height: height, over: nil, space: nil)

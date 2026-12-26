@@ -21,7 +21,7 @@ struct Sprite {
 
 #[derive(Default)]
 pub(super) struct Sprites {
-    kept: HashMap<RenderGlyphParams, Sprite>,
+    kept: HashMap<(RenderGlyphParams, bool), Sprite>,
 }
 
 pub(super) struct Placed {
@@ -43,9 +43,10 @@ impl Sprites {
         self.kept.values().map(|sprite| sprite.picture.texture.size.iter().product::<u32>() as usize * 4).sum()
     }
 
-    fn keep(&mut self, params: &RenderGlyphParams) -> Option<&Sprite> {
-        if !self.kept.contains_key(params) {
-            let (place, pixels) = emoji(params)?;
+    fn keep(&mut self, params: &RenderGlyphParams, monochrome: bool) -> Option<&Sprite> {
+        let key = (params.clone(), monochrome);
+        if !self.kept.contains_key(&key) {
+            let (place, pixels) = emoji(params, monochrome)?;
             let [width, height] = [place.size.width.0, place.size.height.0];
             if width <= 0 || height <= 0 {
                 return None;
@@ -60,16 +61,16 @@ impl Sprites {
             }
             let texture = EffectTexture { size: [map.width(), map.height()], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
             let picture = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(map.take()) });
-            self.kept.insert(params.clone(), Sprite { id: turn::next_id(), picture, origin: [place.origin.x.0, place.origin.y.0], idle: 0 });
+            self.kept.insert(key.clone(), Sprite { id: turn::next_id(), picture, origin: [place.origin.x.0, place.origin.y.0], idle: 0 });
         }
-        let sprite = self.kept.get_mut(params)?;
+        let sprite = self.kept.get_mut(&key)?;
         sprite.idle = 0;
         Some(sprite)
     }
 }
 
 pub(super) fn zooming_emoji(s: &mut Stage, group: &Group, turn: Placement) -> Option<Placed> {
-    let [(clip, Part::Glyph { origin, params, color, zooms })] = &group.parts[..] else { return None };
+    let [(clip, Part::Glyph { origin, params, color, zooms, monochrome })] = &group.parts[..] else { return None };
     let device = s.scale;
     let side = f32::from(params.font_size) * device;
     if !params.is_emoji || !zooms || *clip != boundless() || !(side > 0. && side <= MAX_FONT_SIDE) {
@@ -77,7 +78,7 @@ pub(super) fn zooming_emoji(s: &mut Stage, group: &Group, turn: Placement) -> Op
     }
     let step = ((side.log2() * SIZES_PER_DOUBLING).round() / SIZES_PER_DOUBLING).exp2();
     let drawn = RenderGlyphParams { font_size: px(step / device), scale_factor: device, ..params.clone() };
-    let sprite = s.layers.sprites.keep(&drawn)?;
+    let sprite = s.layers.sprites.keep(&drawn, *monochrome)?;
     let ratio = side / step;
     let [x, y] = [0, 1].map(|axis| origin[axis] + (sprite.origin[axis] - 1) as f32 * ratio / device);
     let place = turn.on_grid(x, y, device / ratio);
@@ -283,12 +284,12 @@ mod tests {
         shown(id, 1.3, 3.);
         STAGE.with_borrow_mut(|s| {
             let sprites = &mut s.layers.sprites;
-            let known = sprites.kept.keys().next().unwrap().clone();
+            let (known, _) = sprites.kept.keys().next().unwrap().clone();
             let large = |step: u32| RenderGlyphParams { font_size: px(100. + step as f32 * 0.25), ..known.clone() };
-            let made = (0..200).filter(|step| sprites.keep(&large(*step)).is_some()).count();
+            let made = (0..200).filter(|step| sprites.keep(&large(*step), false).is_some()).count();
             assert!(made < 200 && sprites.bytes() <= MAX_BYTES, "{made} {}", sprites.bytes());
             sprites.sweep();
-            assert!(sprites.keep(&large(199)).is_some());
+            assert!(sprites.keep(&large(199), false).is_some());
             assert!(sprites.bytes() <= MAX_BYTES);
         });
         finish();
@@ -319,6 +320,26 @@ mod tests {
         pictured(1.2, 3.);
         assert_eq!(kept().0, 0);
         set_window_effects(true);
+        finish();
+    }
+
+    #[test]
+    fn a_monochrome_zooming_emoji_is_kept_separately_and_turns_grey() {
+        let _guard = exclusive();
+        let colored_id = start();
+        text::loom_text_begin();
+        text::loom_text_span(c"\u{1f525}".into(), c".SystemUIFont".into(), 14., 400., 16, 0x000000ff, 0., 0.);
+        text::loom_text_line(0, u32::MAX, false, 0, 0);
+        let mono_id = text::loom_text_end();
+        let colored = shown(colored_id, 1.2, 3.);
+        let mono = shown(mono_id, 1.21, 3.);
+        assert_ne!(mono.id, colored.id);
+        assert_eq!(kept().0, 2);
+        let (EffectContents::Pixels(colored_px), EffectContents::Pixels(mono_px)) = (&colored.picture.contents, &mono.picture.contents) else { panic!() };
+        assert!(colored_px.as_chunks::<4>().0.iter().any(|p| p[3] > 0 && (p[0].abs_diff(p[1]) > 15 || p[1].abs_diff(p[2]) > 15)));
+        let visible: Vec<_> = mono_px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).collect();
+        assert!(!visible.is_empty());
+        assert!(visible.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
         finish();
     }
 }

@@ -4481,6 +4481,13 @@ final class DesktopStageTests: XCTestCase {
             if case let .letters(piece) = step { return piece.span.text }
             return "fill"
         }, ["open the ", "fill"])
+        let plain = screen.themeIdentity
+        for (filter, flag) in [(nil, 0), (LoomHostTextContentFilter(id: "mono") { _, _, _, _ in }, 16), (nil, 0)] as [(LoomHostTextContentFilter?, UInt32)] {
+            view.theme.hostTextContentFilter = filter
+            guard case let .letters(piece) = try XCTUnwrap(screen.type.hosted(element)).steps[0] else { return XCTFail("no letters") }
+            XCTAssertEqual(piece.span.flags & 16, flag)
+            XCTAssertEqual(screen.themeIdentity == plain, flag == 0)
+        }
         XCTAssertEqual(screen.type.links(element).map(\.target), ["loom:open"])
         XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 3, y: 6), slop: 2).compactMap(\.link), ["loom:open"])
         XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 60, y: 6)).map(\.spoiler), [true])

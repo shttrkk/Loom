@@ -6,6 +6,7 @@ public struct LoomPlacedText {
     public let layout: LoomHostTextLayout
     public let origin: CGPoint
     public var color = LoomColor.black
+    public var monochrome = false
 }
 
 public protocol LoomTextPictureBackend: LoomPictureBackend {

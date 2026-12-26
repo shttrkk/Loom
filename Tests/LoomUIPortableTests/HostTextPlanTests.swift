@@ -167,6 +167,8 @@ final class HostTextTilesTests: XCTestCase {
         for y in [6, 9] { XCTAssertEqual(try colors(shown.first, y), "rrrrbbbbbbbbbbrrrr..") }
         XCTAssertEqual(try colors(shown.first, 33), String(repeating: ".", count: 20))
         XCTAssertEqual(backend.texts.count, 1)
+        XCTAssertNotNil(LoomHostTextTiles(text, monochrome: true) { Picture($0) }.tiles(in: page, scale: 1, color: blue))
+        XCTAssertEqual(backend.texts.map(\.monochrome), [false, true])
     }
 
     func testAMarkOutsideTheTextIsNotCut() throws {

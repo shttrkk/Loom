@@ -17,13 +17,13 @@ extension LoomHostTextLayout {
         return marks.reduce(CGRect(origin: .zero, size: size).union(decoration?.bounds ?? .null)) { $0.union($1.rect) }
     }
 
-    func picture(columns: Range<Int>, rows: Range<Int>, scale: CGFloat, color: LoomColor) -> LoomPixelImage? {
+    func picture(columns: Range<Int>, rows: Range<Int>, scale: CGFloat, color: LoomColor, monochrome: Bool = false) -> LoomPixelImage? {
         guard let context = LoomBitmapContext(width: columns.count, height: rows.count) else { return nil }
         context.translateBy(x: -CGFloat(columns.lowerBound), y: CGFloat(rows.upperBound))
         context.scaleBy(x: scale, y: -scale)
         plan.draw(in: context, spoiler: .hidden) { lines in
             guard let letters = letters(of: lines, in: context.boundingBoxOfClipPath) else { return }
-            context.draw(letters.layout, at: .zero, color: color, in: letters.area)
+            context.draw(letters.layout, at: .zero, color: color, in: letters.area, monochrome: monochrome)
         }
         return context.makeImage()
     }
@@ -44,11 +44,6 @@ extension LoomHostTextLayout {
 }
 
 public final class LoomHostTextTiles<Picture> {
-    private struct Look: Equatable {
-        let scale: CGFloat
-        let color: LoomColor
-    }
-
     private struct Pixels {
         let columns: Range<Int>
         let rows: Range<Int>
@@ -65,19 +60,19 @@ public final class LoomHostTextTiles<Picture> {
 
     private let layout: LoomHostTextLayout
     private let bounds: CGRect
+    private let monochrome: Bool
     private let show: (LoomPixelImage) -> Picture?
-    private var look: Look?
+    private var look: (scale: CGFloat, color: LoomColor)?
     private var tiles: [SIMD2<Int>: Picture]? = [:]
 
-    public init(_ layout: LoomHostTextLayout, show: @escaping (LoomPixelImage) -> Picture?) {
+    public init(_ layout: LoomHostTextLayout, monochrome: Bool = false, show: @escaping (LoomPixelImage) -> Picture?) {
         let outset = LoomTextOutset.standard
-        (self.layout, self.show) = (layout, show)
+        (self.layout, self.monochrome, self.show) = (layout, monochrome, show)
         bounds = layout.drawnBounds.union(CGRect(origin: .zero, size: layout.size).insetBy(dx: -outset.width, dy: -outset.height))
     }
 
     public func tiles(in visible: CGRect, scale: CGFloat, color: LoomColor) -> [(picture: Picture, frame: CGRect)]? {
-        let look = Look(scale: scale, color: color)
-        if look != self.look { (self.look, tiles) = (look, [:]) }
+        if look?.scale != scale || look?.color != color { (look, tiles) = ((scale, color), [:]) }
         guard let kept = tiles, let whole = Pixels(bounds, scale: scale) else { return nil }
         guard let near = Pixels(bounds.intersection(visible), scale: scale) else { return [] }
         let rows = Self.cut(whole.rows, near: near.rows), columns = Self.cut(whole.columns, near: near.columns)
@@ -87,7 +82,7 @@ public final class LoomHostTextTiles<Picture> {
         for (row, down) in rows {
             for (column, across) in columns {
                 let place = SIMD2(column, row)
-                guard let picture = kept[place] ?? layout.picture(columns: across, rows: down, scale: scale, color: color).flatMap(show) else {
+                guard let picture = kept[place] ?? layout.picture(columns: across, rows: down, scale: scale, color: color, monochrome: monochrome).flatMap(show) else {
                     tiles = nil
                     return nil
                 }
