@@ -135,6 +135,7 @@ These builtins read the environment's locale and time zone (`loomLocale`, `loomT
 (an identifier such as `"ru"`) or `zone` argument (an IANA name) overrides them for one call. The command-line tools take them from `LOOM_LOCALE` and `LOOM_TIMEZONE` when set; each process reads them once. Every function returns `nil` for a bad argument.
 The system clock functions `format.time` and `format.dateTime` use the machine’s clock preferences. For reproducible CLI shots set `LOOM_CLOCK_LOCALE` and `TZ` alongside the document locale and time zone.
 Without these variables Linux takes the locale from `LC_ALL`, `LC_TIME` and `LANG`, and `format.number` and chart axes from `LC_ALL`, `LC_NUMERIC` and `LANG`. Windows takes the regional format of the user and the clock set there, 12 or 24 hours; regions that use only 24 hours, such as Russia, keep them.
+When the region changes while the program runs, the next evaluation of these functions uses the new one. The Mac reports the change itself; a host on Linux or Windows posts `NSLocale.currentLocaleDidChangeNotification`.
 
 - `formatDate(ts, template, locale?, zone?)`: `"full"` is the locale's full date with the weekday (`Wednesday, 11 February 2026`). Besides the named styles, any other string made of ICU date-template letters is a template localized for the locale (`setLocalizedDateFormatFromTemplate`): `formatDate(ts, "d MMM yyyy")` is `15 Mar 2024`
   in British English and `15 мар. 2024 г.` in Russian.

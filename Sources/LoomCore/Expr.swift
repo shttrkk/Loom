@@ -701,12 +701,13 @@ public protocol LoomEnvironment: AnyObject {
 
 public enum LoomEnvironmentDefaults {
     struct Overrides {
-        let locale: Locale?
+        let locale, clockLocale: Locale?
         let timeZone: TimeZone?
 
         init(_ environment: [String: String] = ProcessInfo.processInfo.environment) {
             func value(_ name: String) -> String? { environment[name].flatMap { $0.isEmpty ? nil : $0 } }
             locale = value("LOOM_LOCALE").map(Locale.init(identifier:))
+            clockLocale = value("LOOM_CLOCK_LOCALE").map(Locale.init(identifier:))
             timeZone = value("LOOM_TIMEZONE").flatMap(TimeZone.init(identifier:))
         }
     }
@@ -715,6 +716,7 @@ public enum LoomEnvironmentDefaults {
 
     public static var locale: Locale { overrides.locale ?? SystemLocale.dates }
     static var numberLocale: Locale { overrides.locale ?? SystemLocale.numbers }
+    static var clockLocale: Locale { overrides.clockLocale ?? SystemLocale.clock }
     public static var timeZone: TimeZone { overrides.timeZone ?? .current }
 }
 

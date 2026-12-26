@@ -18,7 +18,7 @@ public struct ChartXLabels {
         range: ClosedRange<Double>, type: ChartType
     ) -> [ChartXTick] {
         ticks(x: x, plotWidth: plotWidth, sideInset: sideInset, xFormat: xFormat, stepInterval: stepInterval, range: range, type: type,
-              locale: .current, timeZone: .current)
+              locale: SystemLocale.dates, timeZone: .current)
     }
 
     mutating func ticks(

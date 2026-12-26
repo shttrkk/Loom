@@ -672,7 +672,7 @@ extension VM {
 
 enum LoomFormatters {
     enum DateStyle: Hashable {
-        case short, medium, long, full, time, dateTime, shortDateTime, longDateTime, mediumDateTime, dateTimeSeconds
+        case short, medium, long, full, time, dateTime, namedDateTime, shortDateTime, longDateTime, mediumDateTime, dateTimeSeconds
 
         init?(_ raw: String) {
             switch raw {
@@ -863,6 +863,7 @@ enum LoomFormatters {
         case .full: f.dateStyle = .full
         case .time: f.timeStyle = .short
         case .dateTime: f.dateStyle = .medium; f.timeStyle = .short
+        case .namedDateTime: f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true
         case .shortDateTime: f.dateStyle = .short; f.timeStyle = .short
         case .longDateTime: f.dateStyle = .long; f.timeStyle = .short
         case .mediumDateTime, .dateTimeSeconds: f.dateStyle = .medium; f.timeStyle = .medium

@@ -405,8 +405,9 @@ final class LibraryStandardHelpersTests: XCTestCase {
             }
             XCTAssertEqual(shown, expected, locale)
         }
-        let day = LoomStandardLibrary.clockFormatter(includeDate: true)
-        day.timeStyle = .none
+        let day = DateFormatter()
+        day.locale = LoomEnvironmentDefaults.clockLocale
+        day.dateStyle = .medium
         for (offset, isNamed) in [(0.0, true), (-86_400 * 10, false)] {
             let seconds = Date().timeIntervalSince1970 + offset
             let text = try XCTUnwrap(libs.callPure("format.dateTime", [.double(seconds)]).asString)

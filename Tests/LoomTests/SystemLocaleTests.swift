@@ -53,10 +53,8 @@ final class SystemLocaleTests: XCTestCase {
         ] {
             let locale = SystemLocale.windows(name, time: time)
             XCTAssertEqual(locale?.identifier, identifier, name + " " + time)
-            let formatter = LoomStandardLibrary.clockFormatter(includeDate: false, environment: [:], locale: locale)
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            XCTAssertEqual(formatter.string(from: date).lowercased(), shown, name + " " + time)
             guard let locale else { continue }
+            XCTAssertEqual(LoomFormatters.formatDate(date, locale: locale, timeZone: LoomDate.utc, style: .time).lowercased(), shown, name + " " + time)
             XCTAssertEqual(LoomLocaleFormatters.shortTime(hour: 15, minute: 0, locale: locale).lowercased(), shown, name + " " + time)
             XCTAssertEqual(LoomLocaleFormatters.uses12HourClock(locale: locale), !shown.contains("15") && !shown.contains("١٥"), name + " " + time)
         }
@@ -78,20 +76,39 @@ final class SystemLocaleTests: XCTestCase {
         }
     }
 
-    func testClockTextFollowsTheLocale() {
+    func testClockTextFollowsTheLocale() throws {
         let date = Date(timeIntervalSince1970: 1_704_121_200)
         for (name, time) in ["ru_RU.UTF-8": "15:00", "de_DE.UTF-8": "15:00", "en_US.UTF-8": "3:00\u{202F}PM", "ar_EG.UTF-8": "٣:٠٠\u{A0}م"] {
-            let formatter = LoomStandardLibrary.clockFormatter(includeDate: false, environment: [:], locale: SystemLocale.posix(.dates, in: ["LANG": name]))
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            XCTAssertEqual(formatter.string(from: date), time, name)
+            let locale = try XCTUnwrap(SystemLocale.posix(.dates, in: ["LANG": name]))
+            XCTAssertEqual(LoomFormatters.formatDate(date, locale: locale, timeZone: LoomDate.utc, style: .time), time, name)
         }
-        let set = LoomStandardLibrary.clockFormatter(includeDate: false, environment: ["LOOM_CLOCK_LOCALE": "en_AU"], locale: Locale(identifier: "ru_RU"))
-        XCTAssertEqual(set.locale.identifier, "en_AU")
+    }
+
+    func testAReportedChangeOfTheRegionReachesTheTexts() {
+        let overrides = LoomEnvironmentDefaults.overrides
+        defer { LoomEnvironmentDefaults.overrides = overrides }
+        LoomEnvironmentDefaults.overrides = .init([:])
+        let first = SystemLocale.dates, day = 1_719_835_200.0
+        var axis = ChartXLabels()
+        func shown() -> [String?] {
+            [("format.number", Value.int(1_234_567)), ("format.number", .int(1 << 59)), ("format.dateTime", .double(day))].map { LoomLibraries.standard.callPure($0, [$1]).asString }
+                + [axis.ticks(x: [day - 86_400, day], plotWidth: 600, sideInset: 0, xFormat: .day, stepInterval: 86_400, range: 0...1, type: .line).last?.label]
+        }
+        let before = shown()
+        for name in ["de_DE", "ja_JP"] {
+            let locale = Locale(identifier: name)
+            SystemLocale.use((locale, locale))
+            XCTAssertEqual(shown(), [LoomFormatters.formatInteger(1_234_567, locale: locale), LoomFormatters.formatNumber(LoomFormatters.exactNumber(1 << 59), locale: locale, currencyCode: nil, maxFractionDigits: nil),
+                                     LoomFormatters.formatDate(Date(timeIntervalSince1970: day), locale: locale, timeZone: .current, style: .dateTime), ["de_DE": "1. Juli", "ja_JP": "7月1日"][name]])
+        }
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        XCTAssertEqual(SystemLocale.dates, first)
+        XCTAssertEqual(shown(), before)
     }
 
     func testNumbersFollowTheLocale() {
         for (name, text) in ["ru_RU": "1\u{A0}234\u{A0}567", "de_DE": "1.234.567", "hi_IN": "12,34,567", "fa_IR": "۱٬۲۳۴٬۵۶۷"] {
-            XCTAssertEqual(LoomStandardLibrary.groupingFormatter(locale: Locale(identifier: name)).string(from: 1_234_567), text, name)
+            XCTAssertEqual(LoomFormatters.formatInteger(1_234_567, locale: Locale(identifier: name)), text, name)
         }
         let ticks = ["ru_RU": "0,5", "en_US": "0.5"].map { name, text in
             (text, ChartFormatters.withTickFormatter(isTON: false, fractionDigits: 1, locale: Locale(identifier: name)) { $0.string(from: 0.5) })
@@ -101,7 +118,7 @@ final class SystemLocaleTests: XCTestCase {
 
     func testChartDatesUseTheNamesAndTheOrderOfTheLocale() {
         for (name, day) in ["en_US": "Jul 1", "en_GB": "1 Jul", "de_DE": "1. Juli", "fr_FR": "1 juil.", "ru_RU": "1 июля", "ja_JP": "7月1日"] {
-            let formatter = ChartFormatters.makeDateFormatter(template: "MMMd", locale: Locale(identifier: name))
+            let formatter = ChartFormatters.makeDateFormatter(.monthDay, locale: Locale(identifier: name))
             formatter.timeZone = TimeZone(secondsFromGMT: 0)
             XCTAssertEqual(formatter.string(from: Date(timeIntervalSince1970: 1_719_817_500)), day, name)
         }
@@ -119,9 +136,8 @@ final class SystemLocaleTests: XCTestCase {
         if (ProcessInfo.processInfo.environment["LOOM_LOCALE"] ?? "").isEmpty {
             XCTAssertEqual(LoomEnvironmentDefaults.locale, SystemLocale.dates)
             XCTAssertEqual(LoomEnvironmentDefaults.numberLocale, SystemLocale.numbers)
-            XCTAssertEqual(LoomStandardLibrary.grouping.locale, SystemLocale.numbers)
         }
-        XCTAssertEqual(LoomStandardLibrary.clockFormatter(includeDate: true, environment: [:]).locale, SystemLocale.dates)
+        XCTAssertEqual(LoomEnvironmentDefaults.clockLocale, SystemLocale.dates)
     }
 }
 #endif

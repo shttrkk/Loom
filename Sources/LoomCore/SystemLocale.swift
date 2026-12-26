@@ -7,14 +7,35 @@ enum SystemLocale {
     #if canImport(ObjectiveC)
     static var dates: Locale { .current }
     static var numbers: Locale { .current }
+    static var clock: Locale { .autoupdatingCurrent }
     #else
     enum Category: String {
         case dates = "LC_TIME"
         case numbers = "LC_NUMERIC"
     }
 
-    static let dates = user(.dates)
-    static let numbers = user(.numbers)
+    private static let lock = NSLock()
+    private static var read: (dates: Locale, numbers: Locale)?
+    private static let observer = NotificationCenter.default.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { _ in use(nil) }
+
+    static var dates: Locale { current.dates }
+    static var numbers: Locale { current.numbers }
+    static var clock: Locale { dates }
+
+    static func use(_ locales: (dates: Locale, numbers: Locale)?) {
+        lock.lock()
+        defer { lock.unlock() }
+        read = locales
+    }
+
+    private static var current: (dates: Locale, numbers: Locale) {
+        _ = observer
+        lock.lock()
+        defer { lock.unlock() }
+        let locales = read ?? (user(.dates), user(.numbers))
+        read = locales
+        return locales
+    }
 
     private static func user(_ category: Category) -> Locale {
         #if os(Windows)

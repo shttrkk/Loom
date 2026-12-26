@@ -985,21 +985,23 @@ enum ChartFormatters {
         return calendar
     }
 
-    static func makeDateFormatter(format: String = "", template: String? = nil, style: DateFormatter.Style? = nil, locale: Locale = SystemLocale.dates) -> DateFormatter {
+    static func makeDateFormatter(_ kind: DateKind, locale: Locale) -> DateFormatter {
         let zone = LoomLocaleFormatters.formatterZone(.current, at: Date())
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.calendar = dateCalendar(in: zone)
-        formatter.dateFormat = template.map { LoomLocaleFormatters.templatePattern($0, locale: locale) } ?? format
         formatter.timeZone = zone
-        if let style { formatter.dateStyle = style }
+        switch kind {
+        case .monthDay: formatter.dateFormat = LoomLocaleFormatters.templatePattern("MMMd", locale: locale)
+        case .time: formatter.dateFormat = "HH:mm"
+        case .mediumDate: formatter.dateStyle = .medium
+        case .fullDate: formatter.dateStyle = .full
+        }
         return formatter
     }
 
-    private static let monthDayFormatter = makeDateFormatter(template: "MMMd")
-    private static let timeFormatter = makeDateFormatter(format: "HH:mm")
-    private static let mediumDateFormatter = makeDateFormatter(style: .medium)
-    private static let fullDateFormatter = makeDateFormatter(style: .full)
+    private static var dateLocale: Locale?
+    private static var dateFormatters: [DateKind: DateFormatter] = [:]
 
     static func withTickFormatter<T>(isTON: Bool, fractionDigits: Int, locale: Locale = SystemLocale.numbers, _ body: (NumberFormatter) -> T) -> T {
         let key = TickKey(localeIdentifier: locale.identifier, isTON: isTON, fractionDigits: fractionDigits)
@@ -1022,8 +1024,11 @@ enum ChartFormatters {
         return body(formatter)
     }
 
-    private static func text(_ formatter: DateFormatter, _ date: Date) -> String {
-        let zone = LoomLocaleFormatters.formatterZone(.current, at: date)
+    private static func text(_ kind: DateKind, _ date: Date) -> String {
+        let locale = SystemLocale.dates, zone = LoomLocaleFormatters.formatterZone(.current, at: date)
+        if dateLocale != locale { (dateLocale, dateFormatters) = (locale, [:]) }
+        let formatter = dateFormatters[kind] ?? makeDateFormatter(kind, locale: locale)
+        dateFormatters[kind] = formatter
         if formatter.timeZone != zone {
             formatter.calendar = dateCalendar(in: zone)
             formatter.timeZone = zone
@@ -1034,20 +1039,15 @@ enum ChartFormatters {
     static func formatDate(_ date: Date, kind: DateKind) -> String {
         lock.lock()
         defer { lock.unlock() }
-        switch kind {
-        case .monthDay: return text(monthDayFormatter, date)
-        case .time: return text(timeFormatter, date)
-        case .mediumDate: return text(mediumDateFormatter, date)
-        case .fullDate: return text(fullDateFormatter, date)
-        }
+        return text(kind, date)
     }
 
     static func formatRange(from: Date, to: Date) -> String {
         lock.lock()
         defer { lock.unlock() }
         if dateCalendar(in: .current).isDate(from, inSameDayAs: to) {
-            return text(fullDateFormatter, from)
+            return text(.fullDate, from)
         }
-        return text(mediumDateFormatter, from) + " - " + text(mediumDateFormatter, to)
+        return text(.mediumDate, from) + " - " + text(.mediumDate, to)
     }
 }

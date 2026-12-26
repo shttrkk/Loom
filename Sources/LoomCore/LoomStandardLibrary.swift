@@ -258,41 +258,6 @@ public enum LoomStandardLibrary {
         return calendar
     }()
 
-    private static let groupedIntegers = LocaleIntegerText(grouping)
-
-    static let grouping = groupingFormatter(locale: LoomEnvironmentDefaults.numberLocale)
-
-    static func groupingFormatter(locale: Locale) -> NumberFormatter {
-        let f = NumberFormatter()
-        f.locale = locale
-        f.numberStyle = .decimal
-        LoomLocaleFormatters.applyGrouping(to: f, locale: locale)
-        return f
-    }
-
-    static let dateTimeFormatter = clockFormatter(includeDate: true)
-    static let timeFormatter = clockFormatter(includeDate: false)
-
-    #if canImport(ObjectiveC)
-    static let clockLocale = Locale.autoupdatingCurrent
-    #else
-    static let clockLocale = SystemLocale.dates
-    #endif
-
-    static func clockFormatter(includeDate: Bool, environment: [String: String] = ProcessInfo.processInfo.environment, locale: Locale? = nil) -> DateFormatter {
-        let f = DateFormatter()
-        if let locale = environment["LOOM_CLOCK_LOCALE"], !locale.isEmpty {
-            f.locale = Locale(identifier: locale)
-        } else {
-            f.locale = locale ?? clockLocale
-        }
-        f.timeZone = .autoupdatingCurrent
-        f.doesRelativeDateFormatting = includeDate
-        f.dateStyle = includeDate ? .medium : .none
-        f.timeStyle = .short
-        return f
-    }
-
     private static let byteUnits = ["B", "KB", "MB", "GB", "TB"]
     private static let percentFormats = ["%.0f%%", "%.1f%%", "%.2f%%", "%.3f%%", "%.4f%%"]
 
@@ -400,23 +365,15 @@ public enum LoomStandardLibrary {
     }
 
     private static func formatDateTime(_ date: Date) -> String {
-        formatLock.lock()
-        defer { formatLock.unlock() }
-        let text = clockText(dateTimeFormatter, date)
+        let text = clockText(date, .namedDateTime)
         #if canImport(Darwin)
         return text
         #else
-        return namingNearDay(date, writtenAs: clockText(dayFormatter, date), in: text, locale: dateTimeFormatter.locale, timeZone: .current)
+        return namingNearDay(date, writtenAs: clockText(date, .medium), in: text, locale: LoomEnvironmentDefaults.clockLocale, timeZone: .current)
         #endif
     }
 
     #if !canImport(Darwin)
-    private static let dayFormatter: DateFormatter = {
-        let f = clockFormatter(includeDate: true)
-        f.timeStyle = .none
-        return f
-    }()
-
     static func namingNearDay(_ date: Date, writtenAs day: @autoclosure () -> String, in text: String, now: Date = Date(), locale: Locale, timeZone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -432,23 +389,14 @@ public enum LoomStandardLibrary {
     }
     #endif
 
-    private static func formatTime(_ date: Date) -> String {
-        formatLock.lock()
-        defer { formatLock.unlock() }
-        return clockText(timeFormatter, date)
-    }
-
-    private static func clockText(_ formatter: DateFormatter, _ date: Date) -> String {
-        let zone = LoomLocaleFormatters.formatterZone(.current, at: date)
-        if formatter.timeZone != zone { formatter.timeZone = zone }
-        return formatter.string(from: date)
+    private static func clockText(_ date: Date, _ style: LoomFormatters.DateStyle) -> String {
+        LoomFormatters.formatDate(date, locale: LoomEnvironmentDefaults.clockLocale, timeZone: .current, style: style)
     }
 
     private static func formatNumber(_ value: Int64) -> String {
-        formatLock.lock()
-        defer { formatLock.unlock() }
-        if value.magnitude <= LocaleIntegerText.largest, let text = groupedIntegers?.text(Int(value)) { return text }
-        return grouping.string(from: LoomFormatters.exactNumber(value)) ?? String(value)
+        let locale = LoomEnvironmentDefaults.numberLocale
+        return LoomFormatters.wholeNumber(.int(Int(value))).flatMap { LoomFormatters.formatInteger($0, locale: locale) }
+            ?? LoomFormatters.formatNumber(LoomFormatters.exactNumber(value), locale: locale, currencyCode: nil, maxFractionDigits: nil) ?? String(value)
     }
 
     private static func localDayStart(year: Int, month: Int, day: Int) -> Int? {
@@ -751,7 +699,7 @@ public enum LoomStandardLibrary {
             return .string(currency(amount, args[1].text, trimZeros: args.count == 3 && args[2].isTruthy))
         }
         l.implement("format.time") { args in
-            date(args).map { .string(formatTime($0)) } ?? .null
+            date(args).map { .string(clockText($0, .time)) } ?? .null
         }
         l.implement("text.digits") { args in
             .string(LoomCodeEntry.digits(in: args.first?.text ?? "").map(String.init).joined())

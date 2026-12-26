@@ -477,14 +477,17 @@ final class FormatBuiltinTests: XCTestCase {
     }
 
     func testSystemClockLocaleIsIndependentOfTheDocumentLocale() {
-        for includeDate in [true, false] {
-            let clock = LoomStandardLibrary.clockFormatter(includeDate: includeDate, environment: ["LOOM_CLOCK_LOCALE": "en_AU", "LOOM_LOCALE": "en_US"])
-            XCTAssertEqual(clock.locale.identifier, "en_AU")
-            XCTAssertEqual(clock.dateStyle, includeDate ? .medium : .none)
-            XCTAssertEqual(clock.timeStyle, .short)
-            let system = LoomStandardLibrary.clockFormatter(includeDate: includeDate, environment: ["LOOM_LOCALE": "en_US"], locale: Locale(identifier: "de_DE"))
-            XCTAssertEqual(system.locale.identifier, "de_DE")
+        let previous = LoomEnvironmentDefaults.overrides, date = Date(timeIntervalSince1970: 1_704_121_200)
+        defer { LoomEnvironmentDefaults.overrides = previous }
+        for name in ["en_AU", "de_DE"] {
+            LoomEnvironmentDefaults.overrides = .init(["LOOM_CLOCK_LOCALE": name, "LOOM_LOCALE": "en_US"])
+            let locale = Locale(identifier: name)
+            for (function, style) in [("format.time", LoomFormatters.DateStyle.time), ("format.dateTime", .namedDateTime)] {
+                XCTAssertEqual(LoomLibraries.standard.callPure(function, [.double(1_704_121_200)]).asString, LoomFormatters.formatDate(date, locale: locale, timeZone: .current, style: style), name)
+            }
         }
+        LoomEnvironmentDefaults.overrides = .init(["LOOM_LOCALE": "en_US"])
+        XCTAssertEqual(LoomEnvironmentDefaults.clockLocale, SystemLocale.clock)
     }
 
     func testCompilerChecksTheArgumentCountsOfTheNewBuiltins() {
