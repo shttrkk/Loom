@@ -1,0 +1,17 @@
+{
+  "about": "Double-click and drag right in שלום עולם",
+  "page": {
+    "loom": [
+      "Text(\"שלום עולם\").selectable().frame(width: 320, height: 160)"
+    ],
+    "width": 320, "height": 160
+  },
+  "frames": 10,
+  "events": [
+    {"at": 0.03333, "kind": "down", "on": "ע", "clicks": 2},
+    {"at": 0.06667, "kind": "up", "on": "ע", "clicks": 2},
+    {"at": 0.1, "kind": "down", "on": "ע", "clicks": 1},
+    {"at": 0.13333, "kind": "move", "on": "ע", "x": 330},
+    {"at": 0.16667, "kind": "up", "on": "ע", "x": 330, "clicks": 1}
+  ]
+}

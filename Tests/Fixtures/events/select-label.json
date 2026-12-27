@@ -1,0 +1,24 @@
+{
+  "about": "Drag across a nonselectable label into another paragraph",
+  "page": {
+    "loom": [
+      "VStack(alignment: .leading, spacing: 0) {",
+      "    Text(\"first line\").selectable().frame(width: 320, height: 50)",
+      "    Text(\"untouchable\").frame(width: 320, height: 50)",
+      "    Text(\"last line\").selectable().frame(width: 320, height: 50)",
+      "}.frame(width: 320, height: 160, alignment: .topLeading)"
+    ],
+    "width": 320, "height": 160
+  },
+  "frames": 16,
+  "events": [
+    {"at": 0.03333, "kind": "down", "on": "f", "in": 0, "clicks": 1},
+    {"at": 0.06667, "kind": "move", "x": 25, "y": 75},
+    {"at": 0.1, "kind": "move", "on": "line", "in": 2},
+    {"at": 0.13333, "kind": "up", "on": "line", "in": 2, "clicks": 1},
+    {"at": 0.16667, "kind": "down", "on": "line", "in": 2, "clicks": 2},
+    {"at": 0.2, "kind": "up", "on": "line", "in": 2, "clicks": 2},
+    {"at": 0.23333, "kind": "down", "x": 25, "y": 75, "clicks": 1},
+    {"at": 0.26667, "kind": "up", "x": 25, "y": 75, "clicks": 1}
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "about": "Drag in both directions, cross paragraphs and page edges, then clear",
+  "page": {
+    "loom": [
+      "Text(\"one, two three\\nfour five\\nsix seven\").selectable().frame(width: 320, height: 160)"
+    ],
+    "width": 320, "height": 160
+  },
+  "frames": 68,
+  "events": [
+    {"at": 0.03333, "kind": "down", "on": "o", "clicks": 1},
+    {"at": 0.06667, "kind": "move", "on": "three"},
+    {"at": 0.1, "kind": "up", "on": "three", "clicks": 1},
+    {"at": 0.13333, "kind": "down", "on": "three", "clicks": 1},
+    {"at": 0.16667, "kind": "move", "on": "o"},
+    {"at": 0.2, "kind": "up", "on": "o", "clicks": 1},
+    {"at": 0.23333, "kind": "down", "on": "o", "clicks": 1},
+    {"at": 0.26667, "kind": "move", "on": "five"},
+    {"at": 0.3, "kind": "up", "on": "five", "clicks": 1},
+    {"at": 0.33333, "kind": "down", "on": "o", "clicks": 1},
+    {"at": 0.36667, "kind": "move", "on": "seven"},
+    {"at": 0.4, "kind": "up", "on": "seven", "clicks": 1},
+    {"at": 0.43333, "kind": "down", "on": "seven", "clicks": 1},
+    {"at": 0.46667, "kind": "move", "on": "o"},
+    {"at": 0.5, "kind": "up", "on": "o", "clicks": 1},
+    {"at": 0.53333, "kind": "down", "on": "o", "clicks": 1},
+    {"at": 0.56667, "kind": "move", "on": "o", "dx": 2},
+    {"at": 0.6, "kind": "move", "on": "w"},
+    {"at": 0.63333, "kind": "move", "on": "o", "dx": 2},
+    {"at": 0.66667, "kind": "up", "on": "o", "dx": 2, "clicks": 1},
+    {"at": 0.7, "kind": "down", "on": "five", "clicks": 1},
+    {"at": 0.73333, "kind": "move", "on": "five", "x": -10},
+    {"at": 0.76667, "kind": "up", "on": "five", "x": -10, "clicks": 1},
+    {"at": 0.8, "kind": "down", "on": "five", "clicks": 1},
+    {"at": 0.83333, "kind": "move", "on": "five", "x": 350},
+    {"at": 0.86667, "kind": "up", "on": "five", "x": 350, "clicks": 1},
+    {"at": 0.9, "kind": "down", "on": "five", "clicks": 1},
+    {"at": 0.93333, "kind": "move", "on": "five", "y": -10},
+    {"at": 0.96667, "kind": "up", "on": "five", "y": -10, "clicks": 1},
+    {"at": 1.0, "kind": "down", "on": "five", "clicks": 1},
+    {"at": 1.03333, "kind": "move", "on": "five", "y": 180},
+    {"at": 1.06667, "kind": "up", "on": "five", "y": 180, "clicks": 1},
+    {"at": 1.1, "kind": "down", "x": 0, "y": 0, "clicks": 1},
+    {"at": 1.13333, "kind": "up", "x": 0, "y": 0, "clicks": 1}
+  ]
+}

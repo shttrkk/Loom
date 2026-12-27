@@ -1,0 +1,16 @@
+{
+  "about": "Change the text of the selected element",
+  "page": {
+    "loom": [
+      "state message = \"old message\"",
+      "Text(message).selectable().frame(width: 320, height: 160)"
+    ],
+    "width": 320, "height": 160
+  },
+  "frames": 6,
+  "events": [
+    {"at": 0.03333, "kind": "down", "on": "old", "clicks": 2},
+    {"at": 0.06667, "kind": "up", "on": "old", "clicks": 2},
+    {"at": 0.1, "kind": "replace", "text": "new message"}
+  ]
+}

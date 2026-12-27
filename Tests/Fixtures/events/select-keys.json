@@ -1,0 +1,29 @@
+{
+  "about": "Extend on both sides, use Shift and Ctrl with arrows, select all and Shift-click the margin",
+  "page": {
+    "loom": [
+      "Text(\"one, two three\\nfour five\\nsix seven\").selectable().frame(width: 320, height: 160)"
+    ],
+    "width": 320, "height": 160
+  },
+  "frames": 34,
+  "events": [
+    {"at": 0.03333, "kind": "down", "on": "w", "clicks": 2},
+    {"at": 0.06667, "kind": "up", "on": "w", "clicks": 2},
+    {"at": 0.1, "kind": "down", "on": "o", "clicks": 1, "modifiers": 1},
+    {"at": 0.13333, "kind": "up", "on": "o", "clicks": 1, "modifiers": 1},
+    {"at": 0.16667, "kind": "down", "on": "three", "clicks": 1, "modifiers": 1},
+    {"at": 0.2, "kind": "up", "on": "three", "clicks": 1, "modifiers": 1},
+    {"at": 0.23333, "kind": "key", "key": "left", "modifiers": 1},
+    {"at": 0.26667, "kind": "key", "key": "right", "modifiers": 1},
+    {"at": 0.3, "kind": "key", "key": "up", "modifiers": 1},
+    {"at": 0.33333, "kind": "key", "key": "down", "modifiers": 1},
+    {"at": 0.36667, "kind": "key", "key": "left", "modifiers": 19},
+    {"at": 0.4, "kind": "key", "key": "right", "modifiers": 19},
+    {"at": 0.43333, "kind": "key", "key": "up", "modifiers": 19},
+    {"at": 0.46667, "kind": "key", "key": "down", "modifiers": 19},
+    {"at": 0.5, "kind": "key", "key": "a", "modifiers": 18},
+    {"at": 0.53333, "kind": "down", "on": "o", "x": 319, "clicks": 1, "modifiers": 1},
+    {"at": 0.56667, "kind": "up", "on": "o", "x": 319, "clicks": 1, "modifiers": 1}
+  ]
+}

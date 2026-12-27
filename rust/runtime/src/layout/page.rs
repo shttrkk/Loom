@@ -159,6 +159,7 @@ pub struct TextItem<'a> {
 }
 
 pub struct TextSpot {
+    pub press_index: Option<usize>,
     pub instance: u32,
     pub text: String,
     pub spans: Value,
@@ -921,6 +922,7 @@ impl PageLayout {
         let (text, spans) = content(session.values(), Kind::Text, props)?;
         let (frame, padding) = (self.layout.tree.n(e).frame, self.insets(e));
         Ok(Some(TextSpot {
+            press_index: None,
             instance,
             text,
             spans,

@@ -1,0 +1,30 @@
+{
+  "about": "Family, flag and custom emoji in one line",
+  "page": {
+    "loom": [
+      "Text { Span(\"a 👩‍👧 🇩🇪 \"); Span(\"🙂\").emoji(\"42\"); Span(\" b\") }.selectable().frame(width: 320, height: 160)"
+    ],
+    "width": 320, "height": 160
+  },
+  "frames": 36,
+  "events": [
+    {"at": 0.03333, "kind": "down", "on": "👩‍👧", "clicks": 2},
+    {"at": 0.06667, "kind": "up", "on": "👩‍👧", "clicks": 2},
+    {"at": 0.1, "kind": "down", "on": "👩‍👧", "clicks": 1},
+    {"at": 0.13333, "kind": "move", "on": "👩‍👧", "x": 330},
+    {"at": 0.16667, "kind": "up", "on": "👩‍👧", "x": 330, "clicks": 1},
+    {"at": 0.2, "kind": "down", "on": "🇩🇪", "clicks": 2},
+    {"at": 0.23333, "kind": "up", "on": "🇩🇪", "clicks": 2},
+    {"at": 0.26667, "kind": "down", "on": "🇩🇪", "clicks": 1},
+    {"at": 0.3, "kind": "move", "on": "🇩🇪", "x": 330},
+    {"at": 0.33333, "kind": "up", "on": "🇩🇪", "x": 330, "clicks": 1},
+    {"at": 0.36667, "kind": "down", "on": "🙂", "clicks": 2},
+    {"at": 0.4, "kind": "up", "on": "🙂", "clicks": 2},
+    {"at": 0.43333, "kind": "down", "on": "🙂", "clicks": 1},
+    {"at": 0.46667, "kind": "move", "on": "🙂", "x": 330},
+    {"at": 0.5, "kind": "up", "on": "🙂", "x": 330, "clicks": 1},
+    {"at": 0.53333, "kind": "down", "on": "a", "clicks": 1},
+    {"at": 0.56667, "kind": "move", "on": "b"},
+    {"at": 0.6, "kind": "up", "on": "b", "clicks": 1}
+  ]
+}

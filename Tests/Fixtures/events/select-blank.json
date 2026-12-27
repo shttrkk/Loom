@@ -1,0 +1,19 @@
+{
+  "about": "Select all across a blank line, then a paragraph and a range",
+  "page": {
+    "loom": [
+      "Text(\"one\\n\\nthree\").selectable(\"all\").frame(width: 320, height: 160)"
+    ],
+    "width": 320, "height": 160
+  },
+  "frames": 14,
+  "events": [
+    {"at": 0.03333, "kind": "down", "on": "o", "clicks": 2},
+    {"at": 0.06667, "kind": "up", "on": "o", "clicks": 2},
+    {"at": 0.1, "kind": "down", "on": "r", "clicks": 3},
+    {"at": 0.13333, "kind": "up", "on": "r", "clicks": 3},
+    {"at": 0.16667, "kind": "down", "on": "o", "clicks": 1},
+    {"at": 0.2, "kind": "move", "on": "r"},
+    {"at": 0.23333, "kind": "up", "on": "r", "clicks": 1}
+  ]
+}

@@ -8,6 +8,7 @@ mod input;
 pub(crate) mod interaction;
 mod library;
 mod measurements;
+mod selection;
 use super::{LoomBridgeAnswer, bytes, find, keep};
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
@@ -19,7 +20,7 @@ use loom_runtime::{
     layout::{
         box_model::Size,
         engine::TextAnswer,
-        page::{TextHost, TextItem, TextPrep},
+        page::{TextHost, TextItem, TextPrep, TextSpot},
     },
     model::{SlotId, Trust},
     page::{Page, Scroll, Surface},
@@ -37,6 +38,7 @@ struct ScrollPlaces {
 
 struct LivePage {
     audio: audio::Audio,
+    selection: Option<selection::Selection>,
     scrolls: ScrollPlaces,
     element_scratch: Vec<u8>,
     metrics: Measurements,
@@ -128,6 +130,7 @@ fn host_rows(value: Input<'_>) -> Option<Vec<HostRows>> {
 
 #[derive(Default)]
 struct Measurements {
+    presses: Vec<Option<TextSpot>>,
     texts: HashMap<String, HashMap<(u32, i64, u64), TextAnswer>>,
     images: HashMap<String, Size>,
     bytes: usize,
@@ -737,6 +740,14 @@ impl Measurements {
 }
 
 impl TextHost for Measurements {
+    fn text_link(&mut self, spot: TextSpot, _: &Session<'_>) -> Option<String> {
+        if self.hosted.is_some() && let Some(index) = spot.press_index {
+            self.presses.resize_with(index + 1, || None);
+            self.presses[index] = Some(spot);
+        }
+        None
+    }
+
     fn media_time(&mut self) -> Option<f64> {
         self.hosted.as_ref()?.media_time()
     }
@@ -974,6 +985,7 @@ fn configured(
                 (
                     LivePage {
                         audio: audio::Audio::default(),
+                        selection: None,
                         scrolls: ScrollPlaces::default(),
                         element_scratch: Vec::new(),
                         page,
@@ -1155,6 +1167,7 @@ pub(crate) fn open_hosted(
                 );
                 Some(page.map(|page| LivePage {
                     audio: audio::Audio::default(),
+                    selection: None,
                     scrolls: ScrollPlaces::default(),
                     element_scratch: Vec::new(),
                     page,
@@ -1718,6 +1731,7 @@ fn perform(
     if before == snap.revision && snap.session.effects().is_empty() {
         return Some(None);
     }
+    selection::check(&mut live.selection, &snap);
     match output {
         Output::Advance => Some(None),
         Output::Host => frame::host(snap).map(Some),

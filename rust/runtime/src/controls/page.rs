@@ -698,7 +698,12 @@ impl ControlPage {
         let charts = !page.charts.is_empty();
         let has_overlays = !page.row_flights.is_empty() || page.tabs.element().is_some();
         let mut failure = None;
+        let mut presses = 0;
         controls.batch_with(&mut scene, inputs, |walk, scene, input, links, changes| {
+            let press_index = matches!(input.event, super::batch::Input::ClickPress { .. }).then(|| {
+                presses += 1;
+                presses - 1
+            });
             if failure.is_some() {
                 return true;
             }
@@ -731,11 +736,15 @@ impl ControlPage {
             links.route(&input.event, changes, |point, pressing| {
                 let hit = super::links::text_at(scene, walk, point, pressing)?;
                 match page.text_spot(session, hit.instance, hit.point) {
-                    Ok(spot) => Some(Link {
-                        text: scene.targets[hit.instance as usize].identity,
-                        instance: hit.instance,
-                        target: link(spot?, session)?,
-                    }),
+                    Ok(spot) => {
+                        let mut spot = spot?;
+                        spot.press_index = press_index;
+                        Some(Link {
+                            text: scene.targets[hit.instance as usize].identity,
+                            instance: hit.instance,
+                            target: link(spot, session)?,
+                        })
+                    }
                     Err(error) => {
                         failure = Some(error);
                         None

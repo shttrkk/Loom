@@ -1,0 +1,23 @@
+{
+  "about": "Select a word, punctuation, a space and a paragraph, then drag by words",
+  "page": {
+    "loom": [
+      "Text(\"one, two three\\nfour five\\nsix seven\").selectable().frame(width: 320, height: 160)"
+    ],
+    "width": 320, "height": 160
+  },
+  "frames": 22,
+  "events": [
+    {"at": 0.03333, "kind": "down", "on": "two", "clicks": 2},
+    {"at": 0.06667, "kind": "up", "on": "two", "clicks": 2},
+    {"at": 0.1, "kind": "down", "on": ",", "clicks": 2},
+    {"at": 0.13333, "kind": "up", "on": ",", "clicks": 2},
+    {"at": 0.16667, "kind": "down", "on": " ", "clicks": 2},
+    {"at": 0.2, "kind": "up", "on": " ", "clicks": 2},
+    {"at": 0.23333, "kind": "down", "on": "five", "clicks": 3},
+    {"at": 0.26667, "kind": "up", "on": "five", "clicks": 3},
+    {"at": 0.3, "kind": "down", "on": "w", "clicks": 2},
+    {"at": 0.33333, "kind": "move", "on": "seven"},
+    {"at": 0.36667, "kind": "up", "on": "seven", "clicks": 2}
+  ]
+}
