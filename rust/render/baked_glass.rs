@@ -51,7 +51,7 @@ fn rim(canvas: Canvas, panel: BoxShape, dark: bool) {
     if panel.frame.width <= 1. || height <= 1. || canvas.alpha <= 0. {
         return;
     }
-    let radius = f64::from(panel.radii[0]);
+    let radius = f64::from(panel.radii[0]).round();
     let edge = (radius / height).min(0.5);
     let share = radius / (2. * radius + 1.);
     let (top, bottom) = if dark { (0.22, 0.06) } else { (0.9, 0.35) };
@@ -94,4 +94,25 @@ fn glass_rims_transform_curve_points_before_rounding_to_float() {
         }
     }
     host::swap(&mut local);
+}
+
+#[test]
+fn baked_rim_rounds_the_gradient_radius_but_keeps_the_clamped_outline() {
+    use super::{Affine, Frame};
+    use host::{Shape, Step};
+    let mut local = host::Stage::default();
+    host::swap(&mut local);
+    let canvas = Canvas { t: Affine::IDENTITY, alpha: 1., flat: false, mixing: false, shifted: false, transformed: None };
+    let panel = BoxShape {
+        frame: Frame { width: 15., height: 88., ..Default::default() },
+        radii: [7.5; 4],
+        smooth: false,
+    };
+    host::begin(host::rect(0., 0., 15., 88.), 1.);
+    rim(canvas, panel, false);
+    let scene = host::end();
+    host::swap(&mut local);
+    let Shape::Path(path, _) = &scene.items()[0].shape else { panic!("missing glass rim") };
+    assert!(matches!(path.contours.steps[0], Step::Move(7.5, 0.5)));
+    assert_eq!(scene.stops()[1].0, 8. / 88.);
 }
