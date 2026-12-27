@@ -718,3 +718,168 @@ fn links_are_where_swift_finds_them() {
     }
     assert!(answers > 1000, "{answers}");
 }
+
+fn decode_hex(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn render_hex_page(hex: &str, width: f32, height: f32, scale: f32) -> (image::RgbaImage, Scene) {
+    let bytes = decode_hex(hex);
+    let mut measure = DesktopMeasurer::new(f64::from(scale));
+    let surface = PageSurface {
+        viewport: Size {
+            width: f64::from(width),
+            height: f64::from(height),
+        },
+        grid: loom_render::runtime::Grid {
+            factor: 1.,
+            backing: f64::from(scale),
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let mut native = NativePage::default();
+    let scene = native.proof_scene(&snapshot).unwrap();
+    let mut capture = Capture::open(width, height, scale).unwrap();
+    let shot = capture
+        .render(scene.revision(), Input::Runtime(scene.frame()))
+        .unwrap()
+        .unwrap();
+    let mut presenter = Presenter::default();
+    let view = Surface {
+        width,
+        height,
+        scale,
+        effects: true,
+    };
+    crate::desktop::glass::set_window_effects(true);
+    presenter
+        .update(view, scene.revision(), Input::Runtime(scene.frame()))
+        .unwrap();
+    (shot, presenter.scene.clone().unwrap())
+}
+
+#[test]
+fn rustbox_blended_leaf_box_uses_blend_mode_in_rust_scene() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::glass::set_window_effects(true);
+    let solid = concat!(
+        "4c4f4f4d0400040007236664653034370723333862646638086d756c7469706c790000000000031100031100",
+        "05010a0003a0010b0003a00100110004110005020a0003500b00035056000503000200020a0003a0010b0003",
+        "a0010200010200000700",
+    );
+    let gradient = concat!(
+        "4c4f4f4d06000700072366646530343705616e676c6506636f6c6f7273072333386264663807236138353566",
+        "37086d756c7469706c7901020203000000000003110003110005010a0003a0010b0003a001001100044b0008",
+        "0003000602050405050a0003500b00035056000506000200020a0003a0010b0003a001020001020000070000",
+    );
+    for (name, hex) in [("solid", solid), ("gradient", gradient)] {
+        let (shot, scene) = render_hex_page(hex, 80., 80., 1.);
+        assert!(
+            scene
+                .items()
+                .iter()
+                .any(|item| matches!(item.shape, Shape::Blend(..))),
+            "{name}: missing Shape::Blend"
+        );
+        let center = shot.get_pixel(40, 40).0;
+        assert!(
+            center[2] < 100,
+            "{name}: expected multiply over yellow, got {center:?}"
+        );
+    }
+}
+
+#[test]
+fn rustbox_placed_desktop_page_keeps_groups_blends_and_turned_shapes() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::glass::set_window_effects(true);
+    let effects = concat!(
+        "4c4f4f4d06000c0007233165336138610723333862646638086d756c7469706c7905616e676c6506636f6c6f",
+        "7273072366393733313607236563343839390673637265656e07233130623938310723303634653362066d61",
+        "7472697802020405010b000000000005110003110005010a0003a0010b0003a00100110004110005020a0003",
+        "300b00033056000503001100064b00080003000602050605070a0003500b0003501300031016000400000000",
+        "0000e83f56000508001100074b000800033c06020509050a0a00033c0b0003281300030c1400050a15000304",
+        "5400080106060302040ad7a3703d0ac73f04295c8fc2f528ccbf030203000300000200020a0003a0010b0003",
+        "a0010400010203040000070000",
+    );
+    let (_, scene) = render_hex_page(effects, 80., 80., 1.);
+    assert!(
+        scene
+            .items()
+            .iter()
+            .any(|item| matches!(item.shape, Shape::Blend(..)))
+    );
+    assert!(
+        scene
+            .items()
+            .iter()
+            .any(|item| matches!(item.shape, Shape::Group(..)))
+    );
+    assert!(
+        scene
+            .items()
+            .iter()
+            .any(|item| matches!(item.shape, Shape::Turned(..)))
+    );
+    let surface = Surface {
+        width: 80.,
+        height: 80.,
+        scale: 1.,
+        effects: true,
+    };
+    let host = DesktopPage::default();
+    for (x, y) in [(0., 0.), (12., 8.)] {
+        crate::desktop::stage::reset();
+        crate::desktop::stage::begin(rect(0., 0., 120., 120.), 1.);
+        host.place_scene(scene.clone(), surface, x, y, 0xefeff3ff)
+            .unwrap();
+        let placed = crate::desktop::stage::end();
+        assert!(
+            placed
+                .items()
+                .iter()
+                .any(|item| matches!(item.shape, Shape::Blend(..)))
+        );
+        assert!(
+            placed
+                .items()
+                .iter()
+                .any(|item| matches!(item.shape, Shape::Group(..)))
+        );
+        assert!(
+            placed
+                .items()
+                .iter()
+                .any(|item| matches!(item.shape, Shape::Turned(..)))
+        );
+        crate::desktop::stage::reset();
+    }
+}
+
+#[test]
+fn rustbox_fractional_box_border_strokes_subpixel_path_instead_of_snapped_quad() {
+    let _guard = media::tests::exclusive();
+    let hex = concat!(
+        "4c4f4f4d060004000723336238326636072331653361386109706978656c536e617001010300000000000211",
+        "0007110005010a00040000000000a054400b00046666666666264840fc000113000314140005021500040000",
+        "00000000f83f000000020a0003f0010b0003a001010001000008000200",
+    );
+    let (_, scene) = render_hex_page(hex, 120., 80., 2.);
+    let paths = scene
+        .items()
+        .iter()
+        .filter(|item| matches!(item.shape, Shape::Path(..)))
+        .count();
+    let bordered_quads = scene
+        .items()
+        .iter()
+        .filter(|item| matches!(item.shape, Shape::Quad(_, _, _, edges, _) if edges != Edges::default()))
+        .count();
+    assert_eq!(paths, 2);
+    assert_eq!(bordered_quads, 0);
+}

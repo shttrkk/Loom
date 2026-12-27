@@ -689,6 +689,17 @@ impl DesktopPage {
         }
         self.draw(handle, surface)?;
         let scene = self.take().ok_or(Error::Resource)?;
+        self.place_scene(scene, surface, x, y, background)
+    }
+
+    pub(crate) fn place_scene(
+        &self,
+        scene: Scene,
+        surface: Surface,
+        x: f32,
+        y: f32,
+        background: u32,
+    ) -> Result<(), Error> {
         let by = gpui::point(gpui::px(x), gpui::px(y));
         super::stage(|stage| {
             if !stage.is_painting || stage.blend.is_some() {
@@ -720,27 +731,8 @@ impl DesktopPage {
             }
             for item in scene.items() {
                 let clip = (item.clip + by).intersect(&outer);
-                let shape = match &item.shape {
-                    super::Shape::Specks(items) => Some(super::Shape::Specks(
-                        items
-                            .iter()
-                            .map(|s| super::LoomSpeck {
-                                x: s.x + x,
-                                y: s.y + y,
-                                ..*s
-                            })
-                            .collect(),
-                    )),
-                    super::Shape::Group(..) => None,
-                    shape => super::super::replay::moved(shape, by, |at, len| {
-                        let next = stage.frame.stops.len() as u32;
-                        stage.frame.stops.extend_from_slice(
-                            &scene.stops()[at as usize..at as usize + len as usize],
-                        );
-                        next
-                    }),
-                };
-                let Some(shape) = shape else {
+                let Some(shape) = place_shape(&item.shape, by, outer, scene.stops(), stage, 0)
+                else {
                     stage.frame.items.truncate(before);
                     stage.frame.stops.truncate(stops);
                     return Err(Error::Effect);
@@ -768,6 +760,121 @@ impl DesktopPage {
 
     pub(crate) fn take(&mut self) -> Option<Scene> {
         self.pending.take()
+    }
+}
+
+fn place_shape(
+    shape: &super::Shape,
+    by: gpui::Point<gpui::Pixels>,
+    outer: gpui::Bounds<gpui::Pixels>,
+    stops: &[super::super::Stop],
+    stage: &mut super::Stage,
+    depth: usize,
+) -> Option<super::Shape> {
+    if depth > super::MAX_GROUP_DEPTH {
+        return None;
+    }
+    let still = by == gpui::Point::default();
+    let (x, y) = (f32::from(by.x), f32::from(by.y));
+    let mut copy_stops = |at: u32, len: u16| {
+        let next = stage.frame.stops.len() as u32;
+        stage
+            .frame
+            .stops
+            .extend_from_slice(&stops[at as usize..at as usize + usize::from(len)]);
+        next
+    };
+    let copy_fill = |fill: super::Fill, copy: &mut dyn FnMut(u32, u16) -> u32| match fill {
+        super::Fill::Gradient { angle, start, len } => super::Fill::Gradient {
+            angle,
+            start: copy(start, len),
+            len,
+        },
+        solid => solid,
+    };
+    match shape {
+        super::Shape::Specks(items) => Some(super::Shape::Specks(
+            items
+                .iter()
+                .map(|s| super::LoomSpeck {
+                    x: s.x + x,
+                    y: s.y + y,
+                    ..*s
+                })
+                .collect(),
+        )),
+        super::Shape::Group(group, bounds) => (!stage.is_layered())
+            .then(|| super::Shape::Group(*group, (*bounds + by).intersect(&outer))),
+        super::Shape::Blend(blend, bounds, radii, fill) => Some(super::Shape::Blend(
+            *blend,
+            *bounds + by,
+            *radii,
+            copy_fill(*fill, &mut copy_stops),
+        )),
+        super::Shape::Pattern(p) => Some(super::Shape::Pattern(Box::new(
+            super::super::Pattern {
+                blend: p.blend,
+                bounds: p.bounds + by,
+                radii: p.radii,
+                tile: p.tile + by,
+                columns: p.columns,
+                opacity: p.opacity,
+                id: p.id,
+                picture: p.picture.clone(),
+            },
+        ))),
+        super::Shape::Turned(t) => Some(super::Shape::Turned(if still {
+            t.clone()
+        } else {
+            std::rc::Rc::new(crate::desktop::turn::Turned {
+                id: t.id,
+                place: t.place.moved(x, y),
+                reach: t.reach + by,
+                picture: t.picture.clone(),
+                clips: t.clips.iter().map(|(c, r)| (*c + by, *r)).collect(),
+                opacity: t.opacity,
+            })
+        })),
+        super::Shape::Backdrop(b) => {
+            let mut moved = (**b).clone();
+            moved.bounds = moved.bounds + by;
+            Some(super::Shape::Backdrop(Box::new(moved)))
+        }
+        super::Shape::Glass(g) if still => Some(super::Shape::Glass(g.clone())),
+        super::Shape::Masked(inner, clips) => {
+            let inner = place_shape(inner, by, outer, stops, stage, depth + 1)?;
+            let clips = clips.iter().map(|c| *c + by).collect();
+            Some(super::Shape::Masked(Box::new(inner), clips))
+        }
+        super::Shape::Path(outline, fill) if !still => {
+            use super::super::{Contours, Outline, Step, path_key};
+            let steps: Vec<_> = outline
+                .contours
+                .steps
+                .iter()
+                .map(|step| match *step {
+                    Step::Move(px, py) => Step::Move(px + x, py + y),
+                    Step::Line(px, py) => Step::Line(px + x, py + y),
+                    Step::Cubic([ax, ay, bx, by_, cx, cy]) => {
+                        Step::Cubic([ax + x, ay + y, bx + x, by_ + y, cx + x, cy + y])
+                    }
+                    Step::Close => Step::Close,
+                })
+                .collect();
+            let style = outline.contours.style;
+            let dash = &outline.contours.dash;
+            let moved = Outline {
+                key: path_key(style, dash, &steps),
+                contours: Contours::new(style, &steps, dash),
+                bounds: outline.bounds + by,
+                area: outline.area + by,
+            };
+            Some(super::Shape::Path(
+                moved,
+                copy_fill(*fill, &mut copy_stops),
+            ))
+        }
+        shape => super::super::replay::moved(shape, by, copy_stops),
     }
 }
 

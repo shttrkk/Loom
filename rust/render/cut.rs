@@ -37,6 +37,7 @@ impl Batch<'_> {
             self.emit(stage, quad, opacity, [0., 1.]);
             return Ok(());
         }
+        let blend = stage.blend.take();
         let scale = f64::from(stage.scale);
         let cut = Cut {
             view: RoundedRect::pixels(quad.shape, scale),
@@ -49,7 +50,7 @@ impl Batch<'_> {
             stops: [0., 1.],
             quad,
         };
-        self.cut(stage, cut, opacity, self.depth)
+        self.cut(stage, cut, opacity, self.depth, blend)
     }
 
     fn cut(
@@ -58,6 +59,7 @@ impl Batch<'_> {
         cut: Cut,
         opacity: f64,
         depth: usize,
+        blend: Option<crate::desktop::blend::Blend>,
     ) -> Result<(), Error> {
         if cut.mask.is_some_and(|m| !m.positive()) {
             return Ok(());
@@ -80,6 +82,7 @@ impl Batch<'_> {
                 let clip = stage.clips.last().map_or(mask, |c| c.intersect(&mask));
                 stage.clips.push(clip);
             }
+            stage.blend = blend;
             self.emit(stage, quad, opacity, cut.stops);
             if cut.mask.is_some() {
                 stage.clips.pop();
@@ -94,13 +97,13 @@ impl Batch<'_> {
         }
         let view = cut.view.rect;
         if exact && (cut.border == 0. || shape.rect == view) {
-            return self.cut(stage, cut.fit(shape), opacity, rest);
+            return self.cut(stage, cut.fit(shape), opacity, rest, blend);
         }
         if clip
             .pieces(cut.view, |_, own| if own { Ok(()) } else { Err(()) })
             .is_ok()
         {
-            return self.cut(stage, cut, opacity, rest);
+            return self.cut(stage, cut, opacity, rest, blend);
         }
         let mut outer = cut.fit(clip);
         outer.border = 0.;
@@ -109,10 +112,10 @@ impl Batch<'_> {
         let bottom = view.bottom - line;
         clip.pieces(cut.view, |area, own| {
             if own {
-                return self.cut(stage, cut.inside(area), opacity, rest);
+                return self.cut(stage, cut.inside(area), opacity, rest, blend);
             }
             let mut part = outer.inside(area);
-            self.cut(stage, part, opacity, rest)?;
+            self.cut(stage, part, opacity, rest, blend)?;
             if line > 0. {
                 part.quad.color = part.quad.border_color;
                 part.quad.gradient = None;
@@ -138,7 +141,7 @@ impl Batch<'_> {
                         ..view
                     },
                 ] {
-                    self.cut(stage, part.inside(edge), opacity, rest)?;
+                    self.cut(stage, part.inside(edge), opacity, rest, None)?;
                 }
             }
             Ok(())

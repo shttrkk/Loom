@@ -390,10 +390,15 @@ impl<'a> Batch<'a> {
     fn emit(&self, stage: &mut Stage, q: Quad, opacity: f64, shift: [f64; 2]) {
         let [x, y, w, h] = placement(q.shape.frame);
         let bounds = rect(x, y, w, h);
+        let blend = std::mem::take(&mut stage.blend).filter(|_| {
+            q.gradient
+                .is_none_or(|g| g.stops.count as usize <= super::MAX_STOPS)
+        });
         let Some(clip) = stage.visible_clip(Some(bounds)) else {
             return;
         };
         let [a, b, c, d] = q.shape.radii;
+        let radii = corners(a, b, c, d);
         let color = |color| rgba(faded(color, opacity)).into();
         let fill = match q
             .gradient
@@ -422,16 +427,19 @@ impl<'a> Batch<'a> {
         } else {
             CornerCurve::Circular
         };
+        let fill = match blend {
+            Some(blend) if stage.blend(blend, bounds, radii, fill, clip, curve) => {
+                if edges == Edges::default() {
+                    return;
+                }
+                Fill::Solid(rgba(0).into())
+            }
+            _ => fill,
+        };
         stage.frame.items.push(Item {
             clip,
             curve,
-            shape: Shape::Quad(
-                bounds,
-                corners(a, b, c, d),
-                fill,
-                edges,
-                color(q.border_color),
-            ),
+            shape: Shape::Quad(bounds, radii, fill, edges, color(q.border_color)),
         });
     }
 

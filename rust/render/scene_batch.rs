@@ -1969,7 +1969,10 @@ impl Painter<'_> {
                 let between = self.between(command.element, shell.frame, canvas);
                 self.shade(batch, canvas, shell, between, gradient)
             }
-            Step::Border { shell, stroke } => self.edge(batch, canvas, shell, stroke),
+            Step::Border { shell, stroke } => {
+                let between = self.between(command.element, shell.frame, canvas);
+                self.edge(batch, canvas, shell, between, stroke)
+            }
             Step::Path {
                 path,
                 frame,
@@ -2353,6 +2356,7 @@ impl Painter<'_> {
         batch: &mut Batch<'_>,
         canvas: Canvas,
         shell: Shell,
+        between: bool,
         stroke: Stroke,
     ) -> Result<(), Error> {
         let dash = stroke.dash.slice(&self.scene.dashes).ok_or(Error::Index)?;
@@ -2373,7 +2377,19 @@ impl Painter<'_> {
             false,
             &mut self.outlines,
         )?;
-        list(batch, canvas, self.border.list(), 1.)
+        let drawn = self.border.list();
+        if between && let [Draw::Quad(0)] = drawn.commands {
+            let quad = drawn.quads[0];
+            super::transform::contour(quad, f64::from(quad.border) / 2., canvas.t);
+            host::loom_path_stroke(
+                quad.border_color,
+                (f64::from(quad.border) * canvas.t.magnitude()) as f32,
+                0,
+                0,
+            );
+            return Ok(());
+        }
+        list(batch, canvas, drawn, 1.)
     }
 
     #[allow(clippy::too_many_arguments)]
