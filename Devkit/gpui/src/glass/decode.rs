@@ -251,7 +251,7 @@ fn step(reader: &mut Reader, scope: &Scope, used_slots: &mut u64) -> Option<Effe
             {
                 return None;
             }
-            let bindings = bindings(
+            let mut bindings = bindings(
                 reader,
                 scope,
                 entry.slots,
@@ -259,6 +259,19 @@ fn step(reader: &mut Reader, scope: &Scope, used_slots: &mut u64) -> Option<Effe
                 false,
                 used_slots,
             )?;
+            let pixel = match fragment {
+                "tint_frag" | "rim_frag" | "mix_frag" => true,
+                "vibrant_frag" | "group_frag" => {
+                    matches!(bindings.get(6), Some(EffectBinding::Uniform(p)) if p[80] == 0. && p[81] == 0.)
+                }
+                _ => false,
+            };
+            if pixel
+                && target == EffectTarget::Frame
+                && let Some(source @ EffectBinding::Frame) = bindings.first_mut()
+            {
+                *source = EffectBinding::FramePixel;
+            }
             let vertices = first..first + count;
             Some(EffectStep::Draw {
                 shader,

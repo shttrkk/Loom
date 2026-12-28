@@ -133,6 +133,43 @@ fn image(effect: &BackdropEffect) -> Rc<EffectImage> {
 }
 
 #[test]
+fn lens_overlays_read_only_the_frame_pixel_they_draw() {
+    for (entry, offset, reads_around) in [
+        ([1, 1], [0., 0.], true),
+        ([2, 2], [0., 0.], false),
+        ([2, 3], [0., 0.], false),
+        ([3, 4], [0., 0.], false),
+        ([3, 4], [1., 0.], true),
+        ([3, 4], [0., 1.], true),
+        ([3, 5], [0., 0.], false),
+        ([3, 5], [1., 0.], true),
+        ([3, 5], [0., 1.], true),
+    ] {
+        let mut bindings = vec![
+            bind(&[0]),
+            bind(&[4]),
+            uniform(332),
+            uniform(52),
+            bind(&[3, 0]),
+            uniform(4),
+        ];
+        if entry[0] == 3 {
+            let mut params = [0.; 84];
+            params[80..82].copy_from_slice(&offset);
+            bindings.extend([
+                bind(&[5, 84]).scalars(&params),
+                bind(&[3, 0]),
+                bind(&[3, 0]),
+            ]);
+        }
+        let overlay = draw(entry, [0, 0, 0], Some([0., 0., 64., 64.]), &bindings);
+        let effect = read(&header(0, 1, 1).add(&field(7)).add(&overlay)).expect("frame draw");
+        assert!(effect.steps[0].reads_frame());
+        assert_eq!(effect.steps[0].reads_around(), reads_around, "{entry:?}");
+    }
+}
+
+#[test]
 fn valid_program_decodes() {
     let effect = read(&program()).expect("valid");
     assert_eq!(effect.textures.len(), 1);
@@ -585,7 +622,59 @@ fn slots_cover_what_each_entry_uses() {
     }
 }
 
-#[cfg(feature = "capture")]
+#[test]
+fn opacity_mix_reads_only_the_frame_pixel_it_draws() {
+    let effect = read(&Words(shift_program(64, 16.))).expect("opacity group");
+    assert!(effect.steps[0].reads_around());
+    assert!(effect.steps[1].reads_frame());
+    assert!(!effect.steps[1].reads_around());
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn rim_program(saved: u32) -> Vec<u8> {
+    let area = Some([0., 0., 64., 64.]);
+    let keep = |slot| {
+        draw(
+            [7, 21],
+            [1, slot, 0],
+            None,
+            &[bind(&[0]), bind(&[3, 0]), uniform(4)],
+        )
+    };
+    let mix = |slot| {
+        draw(
+            [7, 22],
+            [0, 0, 0],
+            area,
+            &[bind(&[0]), bind(&[1, slot]), uniform(4)],
+        )
+    };
+    let rim = draw(
+        [2, 3],
+        [0, 0, 0],
+        area,
+        &[
+            bind(&[0]),
+            bind(&[4]),
+            uniform(332),
+            uniform(52),
+            bind(&[3, 0]),
+            uniform(4),
+        ],
+    );
+    header(3, 1, 7)
+        .words(&[64, 64, 0, 1].repeat(3))
+        .add(&field(7))
+        .add(&capture([1, 0, 0], &[0]))
+        .add(&keep(1))
+        .add(&body(area))
+        .add(&mix(1))
+        .add(&keep(2))
+        .add(&rim)
+        .add(&mix(saved))
+        .0
+}
+
 pub(crate) fn shift_program(side: u32, shift: f32) -> Vec<u8> {
     let area = [0., 0., side as f32, side as f32];
     let params = |x: f32| Words::default().words(&[5, 4]).scalars(&[x, 0., 0., 0.]);

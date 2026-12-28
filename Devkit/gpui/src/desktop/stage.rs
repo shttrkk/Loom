@@ -1097,7 +1097,11 @@ impl Shape {
                 }
             }
             Shape::Image(draw) => draw.paint(window),
-            Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
+            Shape::Glass(glass) => {
+                for effect in glass.effects() {
+                    window.paint_backdrop_effect(effect.clone());
+                }
+            }
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
             Shape::Turned(turned) => turned.paint(window),

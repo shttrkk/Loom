@@ -23,17 +23,26 @@ const MAX_CACHED_GLYPH_BYTES: usize = 256 * 1024;
 #[derive(Clone)]
 pub struct Glass {
     program: Rc<[u8]>,
-    pub effect: Rc<BackdropEffect>,
+    effect: Rc<BackdropEffect>,
+    rim: Option<Rc<BackdropEffect>>,
 }
 
 impl Glass {
     pub(super) fn with_content(program: &[u8]) -> Option<Self> {
-        let effect = Rc::new(crate::glass::decode_transient(program)?);
-        Some(Self { program: Rc::from(program), effect })
+        Some(Self::new(program, crate::glass::decode_transient(program)?))
+    }
+
+    fn new(program: &[u8], mut effect: BackdropEffect) -> Self {
+        let rim = split_rim(&mut effect).map(Rc::new);
+        Self { program: Rc::from(program), effect: Rc::new(effect), rim }
+    }
+
+    pub(super) fn effects(&self) -> impl Iterator<Item = &Rc<BackdropEffect>> {
+        std::iter::once(&self.effect).chain(&self.rim)
     }
 
     pub fn painted(&self, scale: f32) -> Option<Bounds<Pixels>> {
-        let areas = self.effect.steps.iter().filter_map(|step| match step {
+        let areas = self.effects().flat_map(|effect| &effect.steps).filter_map(|step| match step {
             EffectStep::Draw {
                 target: EffectTarget::Frame,
                 area,
@@ -47,6 +56,36 @@ impl Glass {
     }
 }
 
+fn split_rim(effect: &mut BackdropEffect) -> Option<BackdropEffect> {
+    use gpui::EffectBinding::{Frame, FramePixel, Image, Texture, TextureMip};
+    use gpui::EffectStep::Draw;
+    let [body @ ..,
+        Draw { fragment: "keep_frag", target: EffectTarget::Texture { index, mip: 0 }, bindings: keep, .. },
+        Draw { fragment: "rim_frag", target: EffectTarget::Frame, bindings: rim, .. },
+        Draw { fragment: "mix_frag", target: EffectTarget::Frame, bindings: mix, .. },
+    ] = effect.steps.as_mut_slice() else { return None };
+    let [FramePixel, Texture(saved), _] = mix.as_mut_slice() else { return None };
+    if !matches!(body.last(), Some(Draw { fragment: "mix_frag", target: EffectTarget::Frame, .. }))
+        || !matches!(keep.as_slice(), [Frame, Image(_), _])
+        || !matches!(rim.as_slice(), [FramePixel, _, _, _, Image(_), _])
+        || *saved != *index || *index + 1 != effect.textures.len()
+        || body.iter().any(|step| {
+            matches!(step.target(), EffectTarget::Texture { index: i, .. } if i == *index)
+                || step.bindings().iter().any(|b| matches!(b, Texture(i) | TextureMip(i, _) if *i == *index))
+        })
+    {
+        return None;
+    }
+    *index = 0;
+    *saved = 0;
+    let split = body.len();
+    Some(BackdropEffect {
+        bounds: effect.bounds,
+        textures: vec![effect.textures.pop()?],
+        steps: effect.steps.split_off(split),
+    })
+}
+
 impl PartialEq for Glass {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.effect, &other.effect) || self.program == other.program
@@ -56,8 +95,7 @@ impl PartialEq for Glass {
 struct CachedProgram {
     hash: u64,
     used: u64,
-    program: Rc<[u8]>,
-    effect: Rc<BackdropEffect>,
+    glass: Glass,
 }
 
 #[derive(Default)]
@@ -96,17 +134,13 @@ impl ProgramCache {
         if let Some(entry) = self
             .entries
             .iter_mut()
-            .find(|entry| entry.hash == hash && &*entry.program == program)
+            .find(|entry| entry.hash == hash && &*entry.glass.program == program)
         {
             self.tick += 1;
             entry.used = self.tick;
-            return Some(Glass {
-                program: entry.program.clone(),
-                effect: entry.effect.clone(),
-            });
+            return Some(entry.glass.clone());
         }
-        let effect = Rc::new(crate::glass::decode(program)?);
-        let program: Rc<[u8]> = Rc::from(program);
+        let glass = Glass::new(program, crate::glass::decode(program)?);
         let cost = program.len();
         if cost <= MAX_PROGRAM_BYTES {
             while (self.entries.len() >= MAX_PROGRAMS || self.bytes + cost > MAX_PROGRAM_BYTES)
@@ -122,18 +156,17 @@ impl ProgramCache {
                     break;
                 };
                 let removed = self.entries.swap_remove(oldest);
-                self.bytes -= removed.program.len();
+                self.bytes -= removed.glass.program.len();
             }
             self.tick += 1;
             self.bytes += cost;
             self.entries.push(CachedProgram {
                 hash,
                 used: self.tick,
-                program: program.clone(),
-                effect: effect.clone(),
+                glass: glass.clone(),
             });
         }
-        Some(Glass { program, effect })
+        Some(glass)
     }
 }
 
@@ -630,6 +663,20 @@ mod tests {
 
     fn resolve_direct(bytes: &[u8]) -> Option<Glass> {
         PROGRAMS.with_borrow_mut(|cache| cache.resolve(bytes))
+    }
+
+    #[test]
+    fn a_mixed_rim_only_needs_its_own_saved_texture() {
+        let decode = |saved| Glass::with_content(&crate::glass::tests::rim_program(saved)).unwrap();
+        let glass = decode(2);
+        assert_eq!(glass.effect.steps.len(), 4);
+        assert_eq!(glass.effect.textures.len(), 2);
+        let rim = glass.rim.as_ref().unwrap();
+        assert_eq!(rim.steps.len(), 3);
+        assert_eq!(rim.textures.len(), 1);
+        assert_eq!(rim.steps[0].target(), EffectTarget::Texture { index: 0, mip: 0 });
+        assert!(matches!(rim.steps[2].bindings()[1], gpui::EffectBinding::Texture(0)));
+        assert!(decode(1).rim.is_none());
     }
 
     #[test]
