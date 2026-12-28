@@ -3061,8 +3061,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(try sampledColors(at: points, settled: true).map { isBlue($0) }, [true, true, true, true, false])
     }
 
-    private func filmPage(_ source: String, heard: @escaping (String) -> Void) throws -> LoomView {
-        let inks = ["film": "#0000ff", "bar": "#00ff00"]
+    private func filmPage(_ source: String, made: @escaping (LoomView) -> Void = { _ in }, heard: @escaping (String) -> Void) throws -> LoomView {
+        let inks = ["film": "#0000ff", "bar": "#00ff00", "last": "#ff0000"]
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         view.onEmit = { name, _ in heard(name) }
         let context = context(.standard)
@@ -3070,6 +3070,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             let name = slot.style.image
             guard let document = try? LoomCompiler.compile("Rect().fill(\"\(inks[name] ?? "")\").fillWidth().fillHeight().onTap { emit(\"\(name)\") }") else { return nil }
             let content = LoomView(document: document, context: context, trust: .app)
+            made(content)
             content.onEmit = { name, _ in heard(name) }
             return LoomViewSlot(content)
         }
@@ -3083,6 +3084,39 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func press(_ x: Float, _ y: Float) { for kind: UInt32 in 0...2 { mouse(kind, x, y, 0, kind == 0 ? 0 : 1, 0) } }
+
+    func testHostedPagesFollowThePagerAndStayInsideIt() throws {
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+        var pages: [LoomView] = []
+        let view = try filmPage("""
+        state page = 0
+        ZStack(alignment: .topLeading) {
+            Pager(selection: page) {
+                for name in ["film", "bar", "last"] key name { Media(name).fillWidth().fillHeight() }
+            }.frame(width: 60, height: 50).margin(leading: 10).id("pager")
+            Rect().frame(width: 80, height: 20).margin(top: 60).onTap { page = (page + 1) % 3 }
+        }.fillWidth().fillHeight()
+        """, made: { pages.append($0) }) { _ in }
+        let panel = view.rect(of: try XCTUnwrap(view.element(id: "pager")))
+        let samples = [(5, 25), (11, 25), (68, 25), (75, 25)]
+        func attached() -> [LoomView] { pages.filter { $0.window != nil } }
+        for (index, ink) in ["blue", "green", "red"].enumerated() {
+            XCTAssertEqual(try colors(samples), ["paper", ink, ink, "paper"])
+            XCTAssertEqual(attached().map(\.frame), [panel])
+            press(40, 70)
+            draw()
+            draw(after: 0.06)
+            if index < 2 {
+                XCTAssertEqual(try colors(samples), ["paper", ink, index == 0 ? "green" : "red", "paper"])
+                XCTAssertEqual(attached().map(\.viewport), [panel, panel])
+                let first = try XCTUnwrap(attached().first), last = try XCTUnwrap(attached().last)
+                XCTAssertEqual(first.frame.maxX, last.frame.minX, accuracy: 0.01)
+            }
+            settle()
+        }
+        XCTAssertEqual(pages.count, 3)
+        XCTAssertEqual(attached(), [try XCTUnwrap(pages.first)])
+    }
 
     func testContentOverAHostedViewOfAScrollLiesOverItAndTakesItsPresses() throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }

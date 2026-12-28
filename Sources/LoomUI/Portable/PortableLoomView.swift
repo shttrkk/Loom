@@ -444,6 +444,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     weak var documentLayer: SimpleLayer?
     private(set) var slots: LoomNativeSlotRegistry?
     private var mountedHierarchy = (0, 0)
+    private var mountedPagers: [(Element, Int)] = []
     private(set) var mounted: [Element] = []
     var presentationRoutes: [ObjectIdentifier: LoomPresentationRoute] = [:]
     var housed: Set<ObjectIdentifier> = []
@@ -1278,6 +1279,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
         func visit(_ element: Element) {
             guard !element.style.hidden else { return }
+            if element.isPager { mountedPagers.append((element, element.pagerKeep)) }
             if hasKeyframes, element.style.hasKeyframes { keyframed.append(element) }
             if element.kind == .media {
                 if takesLayer(element) { layers.append(element) } else if hasSlots { take(element) }
@@ -1286,12 +1288,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             }
             for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
         }
+        mountedPagers.removeAll(keepingCapacity: true)
         visit(runtime.root)
         if let hostedLayers {
             mountHostedLayers(layers, factory: hostedLayers)
             if hasSlots, mountedLayers.count != layers.count {
                 layered = Set(mountedLayers.lazy.map { ObjectIdentifier($0.element) })
                 count = 0
+                mountedPagers.removeAll(keepingCapacity: true)
                 visit(runtime.root)
             }
         }
@@ -1385,6 +1389,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let theme = documentTheme, page = live.count > 1 ? runtime : nil
         for element in live {
             if let page, runtime !== page { return }
+            if runtime.hasPagers && !element.isOnShownPage {
+                slots.park(element)
+                continue
+            }
             let control = slots.mount(element, frame: slotPlace(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
             clipSlot(element)
@@ -1491,8 +1499,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public var slotsLag: Bool {
         guard committed, slots != nil || hostedLayers != nil else { return false }
-        return followedPageOffset != pageOffset || mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false }
-            || mountedLayers.contains { $0.isCurrent && $0.posed != posedLayer(of: $0.element) }
+        return followedPageOffset != pageOffset || hierarchyChanged || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false }
+            || mountedLayers.contains { $0.isCurrent && $0.view.superview != nil && $0.posed != posedLayer(of: $0.element) }
     }
 
     func followScrolling() {
@@ -1508,10 +1516,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if runtime.document.hasScrollPaths { followOpacities() }
         guard slotsLag else { return }
         followedPageOffset = pageOffset
-        if mountedHierarchy != hierarchy {
-            mountMedia()
-            return
-        }
+        if hierarchyChanged { return mountMedia() }
         for element in mounted {
             slots?.move(element, to: slotPlace(of: element))
             clipSlot(element)
@@ -1523,6 +1528,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private var hierarchy: (Int, Int) { (runtime.hierarchyGeneration, layoutEngine.alternativeSwitchCount) }
+    private var hierarchyChanged: Bool { mountedHierarchy != hierarchy || mountedPagers.contains { $0.0.pagerKeep != $0.1 } }
 
     private func clipSlot(_ element: Element) {
         guard let host = slots?.host(of: element)?.hostView else { return }
@@ -1547,9 +1553,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
         if element.kind == .media, roundsItself || element.style.clip { round(by: element, frame) }
         for ancestor in hostedPath(of: element).dropFirst() {
-            if ancestor.kind == .scroll { slid = .zero }
+            let viewportOwner = ancestor.kind == .scroll || ancestor.isPager
+            if viewportOwner { slid = .zero }
             let clip = HostedClipPlan.clip(of: ancestor, viewports: inStrips)
-            guard ancestor.kind == .scroll || clip != nil else { continue }
+            guard viewportOwner || clip != nil else { continue }
             let bounds = place(of: ancestor).offsetBy(dx: slid.x, dy: slid.y)
             viewport = viewport?.intersection(bounds) ?? bounds
             if clip == .bounds { round(by: ancestor, bounds) }

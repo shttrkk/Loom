@@ -98,7 +98,9 @@ public final class LoomNativeSlotRegistry {
         return !updates || synchronizeHost(of: slot, id: id, in: parent) ? place(slot, id: id, created: slot.host !== known) : nil
     }
 
-    func isPlaced(_ element: Element, at frame: CGRect) -> Bool { slots[ObjectIdentifier(element)].map { $0.frame == frame } ?? true }
+    func park(_ element: Element) { slots[ObjectIdentifier(element)].map(detach) }
+
+    func isPlaced(_ element: Element, at frame: CGRect) -> Bool { slots[ObjectIdentifier(element)].map { $0.host == nil || $0.frame == frame } ?? true }
 
     func move(_ element: Element, to frame: CGRect) {
         let id = ObjectIdentifier(element)

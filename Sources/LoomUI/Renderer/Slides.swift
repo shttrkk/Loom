@@ -27,6 +27,7 @@ struct Slide {
         strip.scrollOffset.x = strip.clampedScrollOffset(offset ?? target)
         guard strip.isPager else { return }
         strip.pagerOffset = strip.pagerOffset(showing: strip.scrollOffset.x)
+        if offset == nil { strip.pagerKeep = -1 }
     }
 
     private var target: CGFloat {

@@ -204,7 +204,14 @@ extension LoomView {
             replaceLayers(after: kept, with: elements.dropFirst(kept), factory: factory)
         }
         let theme = documentTheme
-        for mounted in mountedLayers where mounted.isCurrent { place(mounted, theme: theme) }
+        for mounted in mountedLayers where mounted.isCurrent {
+            if runtime.hasPagers && !mounted.element.isOnShownPage {
+                mounted.view.removeFromSuperview()
+                continue
+            }
+            if mounted.view.superview == nil { addSubview(mounted.view) }
+            place(mounted, theme: theme)
+        }
     }
 
     private func replaceLayers(after kept: Int, with elements: ArraySlice<Element>, factory: LoomHostedLayerFactory) {
@@ -305,7 +312,7 @@ extension LoomView {
     }
 
     func moveHostedLayers() {
-        for mounted in mountedLayers where mounted.isCurrent {
+        for mounted in mountedLayers where mounted.isCurrent && mounted.view.superview != nil {
             let posed = posedLayer(of: mounted.element)
             if mounted.size == posed.size { move(mounted, to: posed) } else { place(mounted, theme: documentTheme) }
         }

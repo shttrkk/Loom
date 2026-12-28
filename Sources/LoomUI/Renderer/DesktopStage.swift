@@ -1359,7 +1359,14 @@ public final class DesktopStage: LoomWindowSystem {
         let input = LoomPortableInput.shared
         (input.isActive, input.reducesMotion, input.reducesTransparency) = (RenderWindows.isActive, LoomStandardLibrary.reduceMotion, GlassSetting.reducesTransparency)
         LoomHostMotion.advance(to: LoomHostMotion.now())
-        for view in order { view.advanceScrolling() }
+        for view in order {
+            if view.runtime.hasPagers, let page = view.surface as? Screen {
+                view.updateIfPending()
+                page.stepSlides(at: time)
+                _ = page.startSlides(at: time)
+            }
+            view.advanceScrolling()
+        }
         followText()
         LoomView.updateWaiting()
         follow(active: Screen.isWindowActive())
