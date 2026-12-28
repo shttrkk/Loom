@@ -1984,28 +1984,31 @@ impl Session<'_> {
                         let can_patch = item_local < 64 && (!ord_shifted || item_local < 63);
                         if can_patch
                             && let (Some(before_item), Some(after_item)) = (before_item, after_item)
-                            && let Some(changed_fields) = patched_reads::diff_record_fields(
+                        {
+                            let mut patched = patched_reads::PatchedRow::new(
+                                row_reads,
+                                row_meta.old_start,
+                                row_meta.old_end,
+                                written_slot_bit,
+                                std::mem::take(&mut kept_new),
+                            );
+                            if let Some((any_diff, ws, wl)) = patched_reads::diff_record_fields_into(
                                 turn.values(),
                                 before_item,
                                 after_item,
                                 row_reads,
-                            )?
-                        {
-                            turn.patched = Some(patched_reads::PatchedRow {
-                                reads: row_reads,
-                                old_start: row_meta.old_start,
-                                old_end: row_meta.old_end,
-                                written_slot_bit,
-                                alias_mask: 1u64 << item_local,
-                                changed_locals: if ord_shifted {
-                                    1u64 << (item_local + 1)
-                                } else {
-                                    0
-                                },
-                                changed_fields,
-                                after_item,
-                                kept_new: std::mem::take(&mut kept_new),
-                            });
+                                &mut patched.changed_words,
+                            )? {
+                                if any_diff {
+                                    patched.set_field(item_local as usize, (ws, wl));
+                                }
+                                if ord_shifted {
+                                    patched.set_whole(item_local as usize + 1);
+                                }
+                                turn.patched = Some(patched);
+                            } else {
+                                kept_new = patched.kept_new;
+                            }
                         }
                         let row_res = turn.add_rows(
                             list_instance,
