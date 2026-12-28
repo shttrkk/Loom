@@ -354,7 +354,7 @@ extension Renderer {
             b.lineDashPhase = CGFloat(dash?.phase ?? 0)
         } else {
             let p = CGMutablePath()
-            for rect in Insets(borderSides: sides).fittedBorderRects(in: l.bounds.size) {
+            for rect in Insets(borderSides: sides).fittedBorderRects(in: l.bounds.size, grid: grid) {
                 p.addRect(rect)
             }
             setPath(b, p)

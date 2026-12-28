@@ -11096,3 +11096,72 @@ Rect().frame(width: 80, height: 44).cornerRadius(topLeading: 12, topTrailing: 2,
         }
     }
 }
+
+#[test]
+fn single_side_borders_and_dividers_have_whole_pixel_thickness_across_scales() {
+    use loom_runtime::display::{Grid, Op, Scene, Step};
+    let rows = (0..5)
+        .map(|_| r##"Rect().fill("#ffffff").frame(width: 40, height: 41).border("#ff0000", bottom: 1)"##)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let rows_bytes = compiled(&format!("VStack(spacing: 0) {{\n{rows}\n}}.frame(width: 40, height: 205)"));
+    let corner_bytes = compiled(r##"Rect().fill("#ffffff").frame(width: 30, height: 30).cornerRadius(9).clip().border("#ff0000", top: 1, leading: 1)"##);
+    let zstack_bytes = compiled(r##"ZStack(alignment: .topLeading) { Divider().foreground("#ff0000").frame(width: 1).fillHeight().margin(leading: 11) }.frame(width: 40, height: 40)"##);
+    let hstack_bytes = compiled(r##"ZStack(alignment: .topLeading) { HStack(spacing: 0) { Spacer().frame(width: 11); Divider().foreground("#ff0000") }.fillHeight() }.frame(width: 40, height: 40)"##);
+    let whole_bytes = compiled(r##"Rect().fill("#ffffff").frame(width: 30, height: 30).border("#ff0000", 1)"##);
+
+    for (scale, expected) in [(1.0, 1.0), (1.25, 1.0), (1.5, 1.0), (1.75, 2.0), (2.0, 2.0)] {
+        let grid = Grid { factor: 1.0, backing: scale };
+
+        let mut session = Session::open(decode(&rows_bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene, size) = (PageLayout::default(), Scene::default(), Size { width: 40., height: 205. });
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene(size, grid, &mut scene);
+        let red_fills: Vec<_> = scene.commands.iter().filter_map(|c| match c.step {
+            Step::Fill { shell, color } if color[0] > 0.9 && color[1] < 0.1 => Some(shell.frame),
+            _ => None,
+        }).collect();
+        assert_eq!(red_fills.len(), 5, "scale {scale}");
+        for (i, f) in red_fills.iter().enumerate() {
+            assert!((f.height * scale - expected).abs() < 1e-9, "row {i} scale {scale}: {f:?}");
+            assert!((f.y + f.height - ((i + 1) * 41) as f64).abs() < 1e-9, "row {i} bottom flush at {scale}: {f:?}");
+        }
+
+        let mut session = Session::open(decode(&corner_bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene, size) = (PageLayout::default(), Scene::default(), Size { width: 30., height: 30. });
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene(size, grid, &mut scene);
+        let sides: Vec<_> = scene.commands.iter().filter_map(|c| match c.step {
+            Step::Fill { shell, color } if color[0] > 0.9 && color[1] < 0.1 => Some(shell.frame),
+            _ => None,
+        }).collect();
+        assert_eq!(sides.len(), 2, "corner sides at {scale}");
+        assert!((sides[0].height * scale - expected).abs() < 1e-9);
+        assert!((sides[1].width * scale - expected).abs() < 1e-9);
+        assert!((sides[1].y - sides[0].height).abs() < 1e-9, "sides meet cleanly at {scale}");
+        assert!((sides[1].y + sides[1].height - 30.0).abs() < 1e-9);
+
+        for (label, bytes) in [("zstack", &zstack_bytes), ("hstack", &hstack_bytes)] {
+            let mut session = Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+            let (mut page, mut scene, size) = (PageLayout::default(), Scene::default(), Size { width: 40., height: 40. });
+            page.show(&mut session, &mut Lines, size).unwrap();
+            page.scene(size, grid, &mut scene);
+            let div = scene.commands.iter().find_map(|c| match c.step {
+                Step::Content(Op::Fill { frame, .. }) => Some(frame),
+                _ => None,
+            }).unwrap();
+            assert!((div.width * scale - expected).abs() < 1e-9, "{label} at {scale}: {div:?}");
+            assert_eq!(div.x, 11.0);
+        }
+
+        let mut session = Session::open(decode(&whole_bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene, size) = (PageLayout::default(), Scene::default(), Size { width: 30., height: 30. });
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene(size, grid, &mut scene);
+        let whole = scene.commands.iter().find_map(|c| match c.step {
+            Step::Border { stroke, .. } => Some(stroke.width),
+            _ => None,
+        }).unwrap();
+        assert_eq!(whole, 1.0, "whole border unchanged at {scale}");
+    }
+}

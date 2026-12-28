@@ -156,14 +156,7 @@ public struct LoomPlacement {
         return parent.hostsChosenAlternative(item) && parent.children.contains { $0 === item }
     }
     public func backing(withHosted: Bool = false) -> LoomElementBacking { LoomElementBacking(item, in: view, withHosted: withHosted) }
-    public func matchingTargets(inAncestor id: String, where matches: (String) -> Bool) -> [any LoomPageTarget] {
-        guard let row = sequence(first: item, next: \.parent).first(where: { $0.style.id == id }) else {
-            return RenderedInspection.elements(in: view.runtime.root, limit: 256) { matches($0.style.id) }
-        }
-        return RenderedInspection.elements(in: row, limit: .max) { matches($0.style.id) }.reversed()
-    }
     public var tapAction: Int32? { item.style.onTap }
-    public var longPressAction: Int32? { item.style.disabled ? nil : item.style.onLongPress }
     public var holdDelay: Double? { LoomPointerPress.holdDelay(of: item) }
     @discardableResult public func tap(arguments: [Value] = [], directInput: Bool) -> Bool { view.dispatchTap(on: item, arguments: arguments, directInput: directInput) }
     public func longPress(directInput: Bool) { view.dispatchLongPress(on: item, directInput: directInput) }
@@ -190,8 +183,6 @@ public struct LoomPlacement {
     }
     public func forEachDescendant(_ visit: (LoomPlacement) -> Void) { item.forEachDescendant { visit(view.placement(of: $0)) } }
     public var isGliding: Bool { view.isGliding(item) }
-    public var animatedOffset: CGFloat? { view.animatedScrollOffset(of: item) }
-    public var visualOffset: CGPoint { view.visualScrollOffset(of: item) }
     public func stopGlide() { view.scrollByUser(item, by: 0) }
     public func hold(_ position: LoomView.LoomScrollPosition) -> () -> Void {
         view.setScrollPosition(position, in: item, updateImmediately: true)
@@ -200,25 +191,11 @@ public struct LoomPlacement {
         }
     }
     public var identity: ObjectIdentifier { ObjectIdentifier(item) }
-    public var visibleChildren: [LoomPlacement] {
-        item.layoutChildren.compactMap { $0.style.hidden ? nil : LoomPlacement(view: view, item: $0) }
-    }
     public func descendants() -> [ObjectIdentifier: LoomPlacement] {
         var result: [ObjectIdentifier: LoomPlacement] = [:]
         item.forEachDescendant { result[ObjectIdentifier($0)] = LoomPlacement(view: view, item: $0) }
         return result
     }
-    #if os(macOS) && !LOOM_PORTABLE
-    public var motionLayers: [(LoomPlatformLayer, CGFloat)] {
-        let drawn = view.rustPage?.isLive == true ? view.rustPage?.layers(of: [item])[identity] ?? [] : LoomLayerOrder.topLayers(item)
-        var layers: [(LoomPlatformLayer, CGFloat)] = drawn.compactMap { $0.superlayer == nil ? nil : ($0, 1) }
-        for (id, control) in view.natives {
-            guard let node = view.renderer.controls[id], node === item || node.isDescendant(of: item), let layer = control.view.layer else { continue }
-            layers.append((layer, control.view.superview?.isFlipped == true ? 1 : -1))
-        }
-        return layers
-    }
-    #endif
     public var parent: LoomPlacement? { item.parent.map { LoomPlacement(view: view, item: $0) } }
     public var isHidden: Bool { item.style.hidden }
     public var opacity: CGFloat { item.style.opacity }
@@ -301,40 +278,10 @@ public extension LoomView {
         let target = deepestElement(at: point) { !$0.style.disabled && ($0.style.onPress != nil || includingTaps && $0.style.onTap != nil) }
         return target.map { ($0.style, attachmentLayer(for: $0)) }
     }
-    @_spi(LoomTools) func automationMenuTarget(at point: CGPoint) -> Element? {
-        deepestElement(at: point) { $0.style.onMenu != nil }
-    }
-    func pointerHit(at point: CGPoint, limit: Int) -> (frame: CGRect, coverage: CGFloat, layer: LoomPlatformLayer?)? {
-        func accepts(_ item: Element) -> Bool {
-            let style = item.style
-            return !style.disabled && (item.kind == .button || style.onTap != nil || style.onLongPress != nil ||
-                style.onDoubleTap != nil || style.onDrag != nil || style.onHover != nil || style.onPress != nil)
-        }
-        guard let hit = deepestElement(at: point, where: accepts) else { return nil }
-        let area = RenderedInspection.elements(in: runtime.root, limit: limit, where: accepts).reduce(CGFloat(0)) { total, item in
-            let rect = renderedFrame(item)
-            return total + max(0, rect.width) * max(0, rect.height)
-        }
-        return (renderedFrame(hit), area, attachmentLayer(for: hit))
-    }
-    func imagePlacement(prefix: String) -> LoomPlacement? {
-        var found: LoomPlacement?
-        forEachDescendant { item in
-            if found == nil, item.kind == .image, item.style.image.hasPrefix(prefix) { found = LoomPlacement(view: self, item: item) }
-        }
-        return found
-    }
-    @_spi(LoomTools) func automationPlacement(_ query: String, tappable: Bool = false) -> LoomPlacement? {
-        let match = tappable ? findTappable(query) : pageElement(id: query)
-        return match.map { LoomPlacement(view: self, item: $0) }
-    }
     @_spi(LoomTools) func tap(_ place: LoomPlacement) { if place.view === self { tap(place.item) } }
     @_spi(LoomTools) func automationType(_ input: String, into place: LoomPlacement) -> Bool {
         place.view === self && automationType(input, into: place.item)
     }
-    func flushPageIfNeeded() { if hasPendingUpdate { updateNow() } }
-    var pageViewport: LoomPlacement? { firstScroll().map(placement(of:)) }
-    func scrollPlacement(id: String) -> LoomPlacement? { scrollElement(id: id).map(placement(of:)) }
     func placement(of item: Element) -> LoomPlacement { LoomPlacement(view: self, item: item) }
     func placement(id: String, inScroll scroll: String) -> LoomPlacement? {
         scrollElement(id: scroll).flatMap { element(id: id, within: $0) }.map(placement(of:))

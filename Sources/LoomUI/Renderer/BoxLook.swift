@@ -51,7 +51,7 @@ enum BoxEdge {
             }
         case let .sides(sides, clipped):
             inside(clipped) { canvas in
-                for rect in sides.fittedBorderRects(in: bounds.size) { canvas.fill(rect, ink) }
+                for rect in sides.fittedBorderRects(in: bounds.size, grid: RenderWindows.current.grid(density: canvas.scale)) { canvas.fill(rect, ink) }
             }
         case let .moving(rects, clipped):
             inside(clipped) { $0.fill(rects.map { $0.intersection(bounds) }, ink) }

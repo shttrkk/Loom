@@ -4,10 +4,7 @@ import LoomBridge
 import LoomCore
 
 public extension LoomView {
-    var statePublisher: (String, Value) -> Void { pageSession.publish }
-    var pageDocument: Document { runtime.document }
     var pageEnvironment: LoomEnvironment? { runtime.environment }
-    var pageLibraries: LoomLibraries? { runtime.libraries }
     var secretSlotNames: Set<String> { runtime.secretSlotNames }
     var isHandlingDirectInput: Bool { runtime.isHandlingDirectInput }
     var userActionUptime: Double { runtime.userActionUptime }
@@ -19,14 +16,8 @@ public extension LoomView {
         get { runtime.defaultAwaitTimeout }
         set { runtime.defaultAwaitTimeout = newValue }
     }
-    func inheritEnvironment(from source: LoomView) {
-        runtime.environment = source.pageEnvironment
-        runtime.refreshEnvironment()
-    }
     func stopSources() { pageSession.stopSources() }
     func cancelScheduledActions() { pageSession.cancelScheduledActions() }
-    func animateNextUpdate(_ duration: Double, curve: LoomCurve?) { runtime.animateNextFlush(duration, curve: curve) }
-    func flushState() { _ = runtime.flush() }
     func forEachDescendant(_ body: (Element) -> Void) { runtime.root.forEachDescendant(body) }
     func element(atPath path: String) -> Element? {
         guard var node = runtime.root else { return nil }
@@ -35,11 +26,6 @@ public extension LoomView {
             node = node.children[index]
         }
         return node
-    }
-    func nextFocus(forward: Bool, from matches: (Element) -> Bool) -> Element? {
-        let stops = LoomFocusTraversal.order(in: runtime, keeping: nil) { $0.isInteractive }
-        guard let current = stops.first(where: matches) else { return nil }
-        return LoomFocusTraversal.next(in: stops, after: current, forward: forward)
     }
     func isPageRoot(_ element: Element?) -> Bool { element === runtime.root }
     func dispatchLongPress(on element: Element, directInput: Bool) {

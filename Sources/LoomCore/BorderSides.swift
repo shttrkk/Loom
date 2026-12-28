@@ -10,13 +10,14 @@ extension Insets {
         self.init(top: side("top"), leading: side("leading"), bottom: side("bottom"), trailing: side("trailing"))
     }
 
-    public func fittedBorderSides(in size: CGSize) -> Insets {
+    public func fittedBorderSides(in size: CGSize, grid: LoomInterfaceScale? = nil) -> Insets {
+        let s: (CGFloat) -> CGFloat = { grid?.wholePixels($0) ?? $0 }
         let width = max(0, size.width), height = max(0, size.height)
-        let top = min(height, self.top), leading = min(width, self.leading)
-        return Insets(top: top, leading: leading, bottom: min(height - top, self.bottom), trailing: min(width - leading, self.trailing))
+        let top = min(height, s(self.top)), leading = min(width, s(self.leading))
+        return Insets(top: top, leading: leading, bottom: min(height - top, s(self.bottom)), trailing: min(width - leading, s(self.trailing)))
     }
 
-    public func fittedBorderRects(in size: CGSize) -> [CGRect] { fittedBorderSides(in: size).borderRects(in: size) }
+    public func fittedBorderRects(in size: CGSize, grid: LoomInterfaceScale? = nil) -> [CGRect] { fittedBorderSides(in: size, grid: grid).borderRects(in: size) }
 
     public func borderRects(in size: CGSize) -> [CGRect] {
         let middle = max(0, size.height - top - bottom)

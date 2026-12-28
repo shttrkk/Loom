@@ -52,10 +52,34 @@ impl Grid {
         if width <= 0.0 { 0.0 } else { width.max(1.0 / self.density()) }
     }
 
+    #[inline(always)]
+    pub(super) fn whole_pixels(self, length: f64) -> f64 {
+        if length <= 0.0 {
+            return length;
+        }
+        let density = self.density();
+        let scaled = length * density - 0.501;
+        let pixels = if scaled <= 1.0 {
+            1.0
+        } else if scaled < 4_503_599_627_370_496.0 {
+            let whole = scaled as i64 as f64;
+            whole + f64::from(scaled > whole)
+        } else {
+            scaled.ceil()
+        };
+        pixels / density
+    }
+
+    #[inline(always)]
     fn divider(self, mut ink: Frame, vertical: bool) -> Frame {
-        let side = if vertical { &mut ink.width } else { &mut ink.height };
-        if *side > 0.0 && *side <= 1.0 / self.backing {
-            *side = 1.0 / self.density();
+        let upright = if ink.width == ink.height { vertical } else { ink.height > ink.width };
+        let side = if upright { &mut ink.width } else { &mut ink.height };
+        if *side > 0.0 {
+            *side = if *side * self.backing <= 1.0 {
+                1.0 / self.density()
+            } else {
+                self.whole_pixels(*side)
+            };
         }
         ink
     }
@@ -1385,12 +1409,17 @@ impl PageLayout {
         let theme = &self.theme;
         Some(match kind {
             Kind::Divider => {
-                let row = matches!(
-                    self.layout.tree.host_kind(e),
-                    Some(Kind::HStack | Kind::Button | Kind::HList | Kind::HScroll)
-                );
+                let slot = inset(frame, self.insets(e));
+                let row = if slot.width == slot.height {
+                    matches!(
+                        self.layout.tree.host_kind(e),
+                        Some(Kind::HStack | Kind::Button | Kind::HList | Kind::HScroll)
+                    )
+                } else {
+                    slot.height > slot.width
+                };
                 Op::Fill {
-                    frame: grid.divider(inset(frame, self.insets(e)), row),
+                    frame: grid.divider(slot, row),
                     color: self.color(paint.foreground.or(paint.background), Named::Separator),
                     radius: 0.0,
                     ellipse: false,
@@ -1450,5 +1479,20 @@ fn a_zoomed_border_keeps_its_width_but_never_less_than_a_pixel() {
         (1.5, 1., 0., 0.),
     ] {
         assert_eq!(Grid { factor, backing }.stroke(asked), width, "{factor} {backing} {asked}");
+    }
+}
+
+#[test]
+fn dividers_have_whole_pixel_thickness_including_upright_ones_in_zstack() {
+    for (density, pixels) in [(1., 1.), (1.25, 1.), (1.5, 1.), (1.75, 2.), (2., 2.)] {
+        let grid = Grid { factor: 1., backing: density };
+        let horizontal = grid.divider(Frame { x: 0., y: 40., width: 300., height: 1. }, false);
+        assert!((horizontal.height * density - pixels).abs() < 1e-9, "{density}");
+        let vertical_in_zstack = grid.divider(Frame { x: 40., y: 0., width: 1., height: 300. }, false);
+        assert!((vertical_in_zstack.width * density - pixels).abs() < 1e-9, "{density}");
+        let vertical_in_hstack = grid.divider(Frame { x: 40., y: 0., width: 1., height: 300. }, true);
+        assert!((vertical_in_hstack.width * density - pixels).abs() < 1e-9, "{density}");
+        let empty = grid.divider(Frame { x: 0., y: 0., width: 300., height: 0. }, false);
+        assert_eq!(empty.height, 0.);
     }
 }

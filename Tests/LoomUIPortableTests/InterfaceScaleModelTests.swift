@@ -50,6 +50,17 @@ final class InterfaceScaleModelTests: XCTestCase {
         }
     }
 
+    func testADividerIsEquallyThickOnEveryRowAndColumn() {
+        for (density, pixels) in [(1, 1), (1.1, 1), (1.25, 1), (1.5, 1), (1.75, 2), (2, 2), (2.25, 2)] as [(CGFloat, CGFloat)] {
+            let scale = LoomInterfaceScale(factor: 1, density: density)
+            let row = scale.divider(CGRect(x: 21, y: 40, width: 300, height: 1), slot: CGSize(width: 300, height: 1), vertical: false)
+            let column = scale.divider(CGRect(x: 40, y: 21, width: 1, height: 300), slot: CGSize(width: 1, height: 300), vertical: false)
+            XCTAssertEqual(row.height * density, pixels, accuracy: 1e-9)
+            XCTAssertEqual(column.width * density, pixels, accuracy: 1e-9)
+            XCTAssertEqual(scale.divider(CGRect(x: 0, y: 0, width: 300, height: 0), slot: CGSize(width: 300, height: 0), vertical: false).height, 0)
+        }
+    }
+
     func testFloorToScreenPixelsRoundsDown() {
         XCTAssertEqual(floorToScreenPixels(2, 1.74), 1.5)
         XCTAssertEqual(floorToScreenPixels(2, -0.1), -0.5)

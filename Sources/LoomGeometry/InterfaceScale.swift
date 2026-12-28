@@ -24,14 +24,17 @@ public struct LoomInterfaceScale: Equatable {
         return factor == 1 ? width : (width * density).rounded() / density
     }
 
+    public func wholePixels(_ length: CGFloat) -> CGFloat {
+        length > 0 ? max(1, (length * density - 0.501).rounded(.up)) / density : length
+    }
+
     public func divider(_ frame: CGRect, slot: CGSize, vertical: Bool) -> CGRect {
-        var ink = frame
-        if vertical {
-            if slot.width > 0 && slot.width <= 1 / backing { ink.size.width = pixel }
-        } else if slot.height > 0 && slot.height <= 1 / backing {
-            ink.size.height = pixel
+        func ink(_ length: CGFloat, _ slot: CGFloat) -> CGFloat {
+            length > 0 ? (slot > 0 && slot <= 1 / backing ? pixel : wholePixels(length)) : length
         }
-        return ink
+        return (slot.width == slot.height ? vertical : slot.height > slot.width)
+            ? CGRect(x: frame.minX, y: frame.minY, width: ink(frame.width, slot.width), height: frame.height)
+            : CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: ink(frame.height, slot.height))
     }
 
     public func viewport(_ size: CGSize) -> CGSize {
