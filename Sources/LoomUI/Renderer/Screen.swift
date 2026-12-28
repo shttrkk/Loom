@@ -113,7 +113,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let synced = runtime.hasPagers && pageSwipes.isEmpty && hostedPage?.syncPagers(runtime) == true
         if synced { hostingView?.advanceScrolling() }
-        if hostedPage?.isMoving == true || synced { redraw() }
+        if hostedPage?.isMoving == true || hostedPage?.needsHostTexts == true || synced { redraw() }
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, tip.palette, on: canvas) }
         if nested.isEmpty, let pointer, cursorChecks.isDue(at: pointer, time: time, drawsAgainSoon: hostedPage?.isMoving == true || synced) { followCursor(pointer) }
         drawnDue = clock.next

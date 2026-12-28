@@ -263,6 +263,43 @@ struct Measurements {
     hosted: Option<Hosted>,
 }
 
+impl Measurements {
+    pub(super) fn forget_hosted_texts(&mut self, session: &Session<'_>, instances: &[u32]) {
+        if instances.is_empty() {
+            return;
+        }
+        let Some(hosted) = self.hosted.as_mut() else {
+            return;
+        };
+        hosted.last_broke = None;
+        if hosted.texts.is_empty() {
+            return;
+        }
+        let mut removed = Vec::with_capacity(instances.len());
+        for &instance in instances {
+            hosted.reset_scratch();
+            if host::append_text_measure(session, instance, &mut hosted.scratch).is_some() {
+                removed.push(hosted.scratch.clone());
+            }
+        }
+        if removed.is_empty() {
+            return;
+        }
+        hosted.texts.retain(|key, _| {
+            let keep = key.len() < 8 || !removed.iter().any(|elem| elem.as_slice() == &key[8..]);
+            if !keep {
+                hosted.bytes = hosted.bytes.saturating_sub(key.len() + 96);
+            }
+            keep
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn hosted_text_count(&self) -> usize {
+        self.hosted.as_ref().map_or(0, |hosted| hosted.texts.len())
+    }
+}
+
 #[derive(Clone, Copy)]
 struct TextSample {
     raw_width: f64,
@@ -2839,7 +2876,12 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 }
                 live.page.set_host_insets(edges).ok()?;
                 live.page.set_host_rows(rows);
-                if let Some(names) = names { live.page.set_host_texts(&names); }
+                if let Some(names) = names {
+                    let affected = live.page.set_host_texts(&names);
+                    if !affected.is_empty() {
+                        live.metrics.forget_hosted_texts(live.page.session(), &affected);
+                    }
+                }
                 live.page.set_looks_ahead(looks_ahead(*settings));
                 live.page.set_loop_pause(pause);
                 live.metrics.install(metrics, reset, total);

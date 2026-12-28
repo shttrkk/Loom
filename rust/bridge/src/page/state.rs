@@ -397,6 +397,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page.set_flat_tabs(integer::<u16>(*list(settings)?.get(5)?)? & 2048 != 0);
                     live.page.set_host_rows(rows);
                     live.page.set_loop_pause(pause);
+                    if let Some(names) = host_texts(settings)? {
+                        let affected = live.page.set_host_texts(&names);
+                        if !affected.is_empty() { live.metrics.forget_hosted_texts(live.page.session(), &affected); }
+                    }
                     let events = events.as_ref().map_or(&[][..], |events| &events[..]);
                     let size = &mut surface.viewport;
                     if size.width == f64::INFINITY || size.height == f64::INFINITY {
