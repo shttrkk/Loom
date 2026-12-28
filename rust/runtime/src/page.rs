@@ -1516,6 +1516,23 @@ impl<'doc> Page<'doc> {
         self.hit_where(None, point, |_, control| control.interactive() && !control.busy)
     }
 
+    pub fn interactive_hit(&mut self, point: Point) -> Result<bool> {
+        Ok(self.hit_target(point, |_, target| target.takes_press())?.is_some())
+    }
+
+    pub fn takes_drop(
+        &mut self,
+        point: Point,
+        kinds: crate::controls::drops::DropKinds,
+        plain_text: bool,
+    ) -> Result<bool> {
+        let hit = !kinds.is_empty()
+            && self
+                .hit_target(point, |_, target| crate::controls::drops::accepts(target, kinds))?
+                .is_some();
+        Ok(hit || (plain_text && self.text_drop_at(point)?.is_some()))
+    }
+
     pub fn field_at(&mut self, wanted: u8, point: Point) -> Result<Option<u64>> {
         let hit = self.hit_where(None, point, |kind, control| kind == wanted && !control.busy)?;
         Ok(hit.map(|h| self.session.instances()[h.instance as usize].identity.0))

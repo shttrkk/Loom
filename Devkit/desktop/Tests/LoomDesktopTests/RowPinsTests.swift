@@ -441,14 +441,10 @@ final class RowPinsTests: XCTestCase {
         for screen in [pair.list, pair.pins] {
             screen.hear { name, arguments in events.append("\(name) \(arguments[0].text)") }
         }
-        func click(_ y: CGFloat) {
-            pair.page.down(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0)
-            pair.page.up(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0)
-        }
         XCTAssertTrue(pair.page.scroll(CGPoint(x: 50, y: 100), dx: 0, dy: -700, precise: true))
         pair.frame()
         XCTAssertEqual(pair.scroll.scrollOffset.y, 700)
-        for y in [4, 15, 40] as [CGFloat] { click(y) }
+        for y in [4, 15, 40] as [CGFloat] { pair.page.click(CGPoint(x: 50, y: y)) }
         XCTAssertEqual(events, ["row 14", "day 1", "row 14"])
     }
 
@@ -514,5 +510,15 @@ final class RowPinsTests: XCTestCase {
             check(pair.tops(["d1"]), [CGFloat(top)])
         }
         XCTAssertNil(try Pair(Self.days).page.painter.wake)
+    }
+
+    func testAPassThroughOverlayTakesClicksOnItsButtonAndPassesEmptySpaceBelow() throws {
+        let pair = try Pair("ZStack(alignment: .topLeading) { Rect().frame(width: 80, height: 30).margin(leading: 10, top: 10).onTap { emit(\"overlay\", \"btn\") } }.fillWidth().fillHeight()",
+                            over: Self.rows.replacingOccurrences(of: ".fillWidth() }.rowHeight", with: ".fillWidth().onTap { emit(\"row\", row) } }.rowHeight"))
+        pair.pins.passesThroughNonInteractive = true
+        var events: [String] = []
+        for screen in [pair.list, pair.pins] { screen.hear { name, args in events.append("\(name) \(args[0].text)") } }
+        for point in [CGPoint(x: 40, y: 20), CGPoint(x: 40, y: 80)] { pair.page.click(point) }
+        XCTAssertEqual(events, ["overlay btn", "row 1"])
     }
 }

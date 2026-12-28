@@ -487,6 +487,13 @@ final class RustHostedPage {
         return reply?.byte().flatMap(LoomFingerReach.init(rawValue:))
     }
 
+    func hitsInteractive(at p: CGPoint) -> Bool? { asks([.string("interactive"), .double(Double(p.x)), .double(Double(p.y))]) }
+    func takesDrop(at p: CGPoint, kinds: UInt8, plainText: Bool) -> Bool? { asks([.string("takesDrop"), .double(Double(p.x)), .double(Double(p.y)), .int(Int(kinds)), .bool(plainText)]) }
+    private func asks(_ command: [Value]) -> Bool? {
+        var reply = observe(command)
+        return reply?.byte().map { $0 != 0 }
+    }
+
     fileprivate func observe(_ command: [Value]) -> LoomRustReader? { page?.observe(command) }
 
     @discardableResult

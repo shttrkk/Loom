@@ -536,6 +536,15 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("takesClick"), x, y] => {
             w.byte(page.takes_click(Point { x: number(x)?, y: number(y)? }, false).ok()?.into())?;
         }
+        [Input::Text("interactive"), x, y] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            w.byte(page.interactive_hit(point).ok()?.into())?;
+        }
+        [Input::Text("takesDrop"), x, y, Input::Int(kinds), Input::Bool(plain_text)] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            let kinds = loom_runtime::controls::drops::DropKinds::from_bits(u8::try_from(kinds).ok()?)?;
+            w.byte(page.takes_drop(point, kinds, plain_text).ok()?.into())?;
+        }
         [Input::Text(kind @ ("tap" | "menu" | "menuText")), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
             let hit = match kind {
@@ -2517,5 +2526,86 @@ fn voice_playback_reports_the_current_cycle_and_held_scale() {
             assert!((value(&bytes[bytes.len() - 8..]) - 0.1).abs() < 1e-9);
         }
     }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn interactive_query_hits_controls_fields_and_shifted_row_pins() {
+    let document = super::motion_tests::test_document(r#"
+        VStack(spacing: 0) {
+            Rect().frame(width: 60, height: 20).onTap { }.id("btn")
+            TextField("Name").frame(width: 60, height: 20).id("field")
+            Button("Off") { }.disabled(true).frame(width: 60, height: 20).id("off")
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 60, height: 20).onTap { }.rowPin(id: "pin", from: 0, to: 1).id("pin")
+            }.frame(width: 60, height: 20)
+            Rect().frame(width: 60, height: 200).id("empty")
+        }.frame(width: 120, height: 300)
+    "#);
+    let id = host::tests::hosted_document(&document, 1);
+    let center = |name| {
+        let frame = query(id, &[Input::Text("rect"), Input::Text(name), Input::Bool(true)]).unwrap();
+        let read = |at| f64::from_le_bytes(frame[at..at + 8].try_into().unwrap());
+        (read(0) + read(16) / 2., read(8) + read(24) / 2.)
+    };
+    let hit = |x, y| query(id, &[Input::Text("interactive"), Input::Double(x), Input::Double(y)]).unwrap();
+    let (bx, by) = center("btn");
+    let (fx, fy) = center("field");
+    let (ox, oy) = center("off");
+    let (px, py) = center("pin");
+    let (ex, ey) = center("empty");
+    assert_eq!(hit(bx, by), [1]);
+    assert_eq!(hit(fx, fy), [1]);
+    assert_eq!(hit(ox, oy), [0]);
+    assert_eq!(hit(ex, ey), [0]);
+    assert_eq!(hit(px, py), [1]);
+    let entries = query(id, &[Input::Text("pinEntries")]).unwrap();
+    let pin_id = u64::from_le_bytes(entries[4..12].try_into().unwrap()) as i64;
+    let pin = [Input::Int(pin_id), Input::Double(150.)];
+    let pins = [Input::List(&pin)];
+    assert_eq!(query(id, &[Input::Text("positionPins"), Input::List(&pins)]), Some(vec![1]));
+    assert_eq!(hit(px, py), [0]);
+    assert_eq!(hit(px, py + 150.), [1]);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn takes_drop_query_checks_drop_kinds_shifted_pins_and_plain_text_fields() {
+    let document = super::motion_tests::test_document(r#"
+        VStack(spacing: 0) {
+            Rect().frame(width: 60, height: 20).onDrop { }.dropKinds("files").id("files")
+            TextField("Note").frame(width: 60, height: 20).id("note")
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 60, height: 20).onDrop { }.dropKinds("image").rowPin(id: "dropPin", from: 0, to: 1).id("dropPin")
+            }.frame(width: 60, height: 20)
+            Rect().frame(width: 60, height: 200).id("empty")
+        }.frame(width: 120, height: 300)
+    "#);
+    let id = host::tests::hosted_document(&document, 1);
+    let center = |name| {
+        let frame = query(id, &[Input::Text("rect"), Input::Text(name), Input::Bool(true)]).unwrap();
+        let read = |at| f64::from_le_bytes(frame[at..at + 8].try_into().unwrap());
+        (read(0) + read(16) / 2., read(8) + read(24) / 2.)
+    };
+    let takes = |x, y, kinds, plain| {
+        query(id, &[Input::Text("takesDrop"), Input::Double(x), Input::Double(y), Input::Int(kinds), Input::Bool(plain)]).unwrap()
+    };
+    let (fx, fy) = center("files");
+    let (nx, ny) = center("note");
+    let (px, py) = center("dropPin");
+    let (ex, ey) = center("empty");
+    assert_eq!(takes(fx, fy, 1, false), [1]);
+    assert_eq!(takes(fx, fy, 2, false), [0]);
+    assert_eq!(takes(nx, ny, 4, true), [1]);
+    assert_eq!(takes(nx, ny, 1, false), [0]);
+    assert_eq!(takes(ex, ey, 7, true), [0]);
+    assert_eq!(takes(px, py, 2, false), [1]);
+    let entries = query(id, &[Input::Text("pinEntries")]).unwrap();
+    let pin_id = u64::from_le_bytes(entries[4..12].try_into().unwrap()) as i64;
+    let pin = [Input::Int(pin_id), Input::Double(120.)];
+    let pins = [Input::List(&pin)];
+    assert_eq!(query(id, &[Input::Text("positionPins"), Input::List(&pins)]), Some(vec![1]));
+    assert_eq!(takes(px, py, 2, false), [0]);
+    assert_eq!(takes(px, py + 120., 2, false), [1]);
     assert!(crate::free(id));
 }

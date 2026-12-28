@@ -93,7 +93,12 @@ extension Screen {
     }
 
     private func takesDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
-        acceptsFieldText(at: p, contents: contents) ||
+        #if os(Linux) || os(Windows)
+        if drawsRustPage, let takes = hostedPage?.takesDrop(at: p, kinds: passesThroughNonInteractive ? contents.kinds : 0, plainText: Self.isPlainText(contents) && isReached?(p) != false) {
+            return takes || !passesThroughNonInteractive && runtime.dropTargets || dropChild(at: p, contents: contents) != nil
+        }
+        #endif
+        return acceptsFieldText(at: p, contents: contents) ||
             (passesThroughNonInteractive ? hit(p, { LoomDropTargets.accepts($0, kinds: contents.kinds) }) != nil : runtime.dropTargets) ||
             dropChild(at: p, contents: contents) != nil
     }
@@ -134,6 +139,7 @@ extension Screen {
     }
 
     public func dragFiles(to p: CGPoint?) {
+        if p != nil { wakeHostedPage() }
         if p != nil { fillBoard() }
         let contents = drops.contents
         let shielded = p.map { shieldsDrops(at: $0, contents: contents) || raisedShield(at: $0, contents: contents) != nil } ?? false

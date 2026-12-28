@@ -140,7 +140,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hoverAfterScroll(p)
     }
 
-    private func lookAfterRustScroll(_ p: CGPoint) {
+    func lookAfterRustScroll(_ p: CGPoint) {
         let x = Value.double(Double(p.x)), y = Value.double(Double(p.y))
         hostedPointer([[.int(2), x, y, .null, .bool(true)], [.int(20), x, y, .bool(LoomView.buttonPointer)]], at: p, modifiers: scrollModifiers)
         guard hearsSwiftPointer else { return pointer = p }
@@ -240,6 +240,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     @discardableResult func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool { false }
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool { false }
     private func hoverAfterRustChange() {}
+    func lookAfterRustScroll(_ p: CGPoint) {}
     func stopRustWheel() {}
     func endRustWheel(_ phase: Int) {}
     #endif
@@ -1340,6 +1341,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hit(p) { e in (Self.interactive(e) || Self.draggable(e)) && !sequence(first: e, next: \.parent).contains { $0.style.belowNatives } } != nil
     }
 
+    private func hitsInteractive(at p: CGPoint) -> Bool {
+        #if os(Linux) || os(Windows)
+        if drawsRustPage, let hit = hostedPage?.hitsInteractive(at: p) { return hit }
+        #endif
+        return hit(p, Self.interactive) != nil
+    }
+
     private func screen(in e: Element, takes p: CGPoint, under passed: [Screen] = []) -> Bool {
         guard e.kind == .media else { return false }
         let source = Painter.source(e), layer = raised[source]
@@ -1351,7 +1359,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else if lifted[source] != nil {
             takes = child.takesOverSunk(local)
         } else {
-            takes = !child.ignoresPointer && (!child.passesThroughNonInteractive || child.hit(local, Self.interactive) != nil || child.child(local) != nil)
+            takes = !child.ignoresPointer && (!child.passesThroughNonInteractive || child.hitsInteractive(at: local) || child.child(local) != nil)
         }
         return takes && (child.isReached?(local) != false || passed.last.map(holders)?.contains { $0 === child } == true)
     }
