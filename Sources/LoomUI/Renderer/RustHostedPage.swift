@@ -6,7 +6,7 @@ import LoomBridge
 import LoomCore
 @_spi(LoomDesktop) import LoomUI
 
-final class RustHostedPage {
+final class RustHostedPage: HostTextCache {
     static var isOn = ProcessInfo.processInfo.environment["TG_RUST_UI_PAGES"] != "0"
     private struct Opening: Equatable { let runtime: ObjectIdentifier, theme: Int, isDark: Bool, locale: String, trust: LoomTrust }
     struct Surface: Equatable { let size: CGSize, scale: Double, flags: Int, fields: [Value] }
@@ -30,6 +30,9 @@ final class RustHostedPage {
     }
     private var artworkSession = loom_image_session(), artworkSlots: [String: ArtworkSlot] = [:], artworkFrame: UInt = 0
     private var sentTextVersion: UInt64?
+    private let retiredLock = NSLock()
+    private var retiredHostTexts: [String] = []
+    private(set) var needsHostTexts = false
     private var page: LoomBridgeObject? { session?.handle }
     private var ringed: ElementLink?, knowsRing = true
     var revealsFocus = false
@@ -147,7 +150,11 @@ final class RustHostedPage {
 
     func shows(_ runtime: LoomRuntime, _ palette: Palette) -> Bool { opening == Self.opening(runtime, palette) }
 
-    func update(_ runtime: LoomRuntime, palette: Palette, type: Typesetter, names: (version: UInt64, list: Value)?, size: CGSize, scale: Double, time: Double, flags: Int, insets: (top: CGFloat, bottom: CGFloat)?, pause: Value = .null, layout: () -> Void) -> Bool {
+    func remove(_ id: String, through generation: UInt64) {
+        retiredLock.withLock { if !retiredHostTexts.contains(id) { retiredHostTexts.append(id) } }
+    }
+
+    func update(_ runtime: LoomRuntime, palette: Palette, type: Typesetter, names: (version: UInt64, list: Value)?, hostText: (String) -> HostedText?, size: CGSize, scale: Double, time: Double, flags: Int, insets: (top: CGFloat, bottom: CGFloat)?, pause: Value = .null, layout: () -> Void) -> Bool {
         now = time
         let next = Self.opening(runtime, palette)
         let namesToSend = next != opening || names?.version != sentTextVersion ? names?.list : nil
@@ -162,17 +169,39 @@ final class RustHostedPage {
                 swipes.forgetRust()
                 holdsSwipes = true
             }
+            retiredLock.withLock { retiredHostTexts.removeAll() }
             opening = next
             self.runtime = runtime
-            return open(runtime, palette, type, nextSurface, namesToSend) && settle(restoring: true) && hang(palette)
+            return open(runtime, palette, type, nextSurface, namesToSend) && settle(restoring: true) && giveHostTexts(hostText) && hang(palette)
         }
-        guard page != nil, leaseRows(runtime), settle(nextSurface), hang(palette) else { return false }
+        let dropped = retiredLock.withLock { let list = retiredHostTexts; retiredHostTexts.removeAll(); return list }
+        if !dropped.isEmpty {
+            guard observe([.string("dropHostTexts"), .list(dropped.map(Value.string))]) != nil else { return false }
+            needsHostTexts = true
+        }
+        guard page != nil, leaseRows(runtime), settle(nextSurface), giveHostTexts(hostText), hang(palette) else { return false }
         runtime.deferFlushForRust()
         let events = runtime.takeRustEvents()
-        if namesToSend == nil, events.isEmpty, fades.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
+        if namesToSend == nil, events.isEmpty, fades.isEmpty, nextSurface == surface, !isMoving, !needsHostTexts, deadline > time { return true }
         for fade in fades { _ = observe(fade.command) }
         fades = []
-        return step(nextSurface, events, [], namesToSend) && hang(palette)
+        return step(nextSurface, events, [], namesToSend) && giveHostTexts(hostText) && hang(palette)
+    }
+
+    func giveHostTexts(_ fetch: (String) -> HostedText?) -> Bool {
+        for _ in 0 ..< 2 where needsHostTexts {
+            guard var reader = observe([.string("neededHostTexts")]), let count = reader.count() else { return false }
+            if count == 0 { needsHostTexts = false; return true }
+            var batch: [Value] = []
+            batch.reserveCapacity(count)
+            for _ in 0 ..< count {
+                guard let name = reader.text(), let raw = reader.integer(8) else { return false }
+                let gen = Int64(bitPattern: raw)
+                batch.append(fetch(name)?.rustPacket(id: name, generation: gen) ?? .list([.string(name), .int(Int(truncatingIfNeeded: gen)), .int(2)]))
+            }
+            guard observe([.string("hostTextLayouts"), .list(batch)]) != nil, tick() else { return false }
+        }
+        return !needsHostTexts
     }
 
     private func hang(_ palette: Palette) -> Bool {
@@ -660,7 +689,7 @@ final class RustHostedPage {
         rowsChanged = rowsChanged || motion.flags & 16 != 0
         clearsTokens = motion.flags & 64 != 0
         if scrolls.map(\.offset) != motion.scrolls.map(\.offset) { (hasTurned, listsMoved, concealsAgain) = (true, true, true) }
-        (isMoving, isSwiping, deadline, scrolls) = (motion.flags & 1 != 0, motion.flags & 8 != 0, motion.deadline, motion.scrolls)
+        (isMoving, isSwiping, needsHostTexts, deadline, scrolls) = (motion.flags & 1 != 0, motion.flags & 8 != 0, motion.flags & 128 != 0, motion.deadline, motion.scrolls)
         return true
     }
 
@@ -714,7 +743,7 @@ extension Screen {
         held.rowRules = .init(fades: session.hostRules.fadesOffscreenMoves, backdrop: session.hostRules.moveBackdrop)
         let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0) | (painter.nativeControls.contains(.textField) ? 128 : 0) | (painter.isFixture ? 256 : 0)
         let insets = hostingView?.hostScrollInsets ?? fittedList.map { (top: $0.contentInsetTop, bottom: $0.contentInsetBottom) }
-        let step = { held.update(runtime, palette: self.theme, type: self.type, names: self.hostingView?.registeredTextNames, size: size, scale: scale, time: time, flags: flags, insets: insets, pause: self.hostLoopPause, layout: { self.relayout() }) }
+        let step = { held.update(runtime, palette: self.theme, type: self.type, names: self.hostingView?.registeredTextNames, hostText: { self.rustHostText($0) }, size: size, scale: scale, time: time, flags: flags, insets: insets, pause: self.hostLoopPause, layout: { self.relayout() }) }
         let places = held.scrolls.map(\.offset)
         guard step() else { return refuse(held.reason ?? "page refused") }
         held.retireArtworkSlots()
@@ -750,8 +779,14 @@ extension Screen {
         painter.pulses.removeSettled(at: time)
         guard held.followHost(painter.pulses) else { return refuse(held.reason ?? "motion of the app") }
         guard held.mark(painter.selection, painter.selectionInk(of:)) else { return refuse(held.reason ?? "marked text") }
+        guard held.giveHostTexts(rustHostText) else { return refuse(held.reason ?? "host text layouts") }
         if wantedFocus != nil, hasKeyboard(), !(Self.rustKeys && held.takesKeys) { return "keyboard focus" }
         return nil
+    }
+
+    private func rustHostText(_ name: String) -> HostedText? {
+        if let held = hostedPage { hostingView?.attachHostText(name, to: held) }
+        return type.hostedText?(LoomHostText.spans(id: name, generation: 0, text: ""))
     }
 
     func inputRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, events: [[Value]]) -> (consumed: Bool, moved: Bool) {
@@ -761,6 +796,7 @@ extension Screen {
         let packet = LoomRustPacket(.list([.list(surface), .list([]), .list(at), .list(events.map { .list($0) })])).bytes
         guard let data = try? loom_page_input(handle, packet, packet.count).bytes(), data.count >= 9 else { return (false, false) }
         hostedPage?.readMotion(turnedAt: clock.now)
+        if hostedPage?.needsHostTexts == true { _ = hostedPage?.giveHostTexts(rustHostText) }
         let looks = (0..<4).reduce(0) { $0 | Int(data[5 + $1]) << (8 * $1) }
         return (data[4] != 0, data.count > 9 + 5 * looks)
     }

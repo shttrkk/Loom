@@ -212,7 +212,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
     final var geometryOnly = false
     final var shapedCorners = false
     final var castsShadow = false
-    final var animatesShadowPath = false
     final var animatesFromModel = false
     final var declaresMove = false
     final var surface: LoomSurface?
@@ -221,7 +220,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
     final private(set) var hasColorCurve = false
     final var colorCurve: LoomCurve? { didSet { hasColorCurve = colorCurve != nil } }
     final var pixelSteps = false
-    final var zIndexed = false
     final var isDisplacementMap = false {
         didSet {
             name = isDisplacementMap ? LoomBackdropDisplacement.mapName : nil
@@ -286,10 +284,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
 
     var hasEffectSublayers = false
     var hasRipples = false
-    final var carriesNoEffects: Bool {
-        !hasEffectSublayers && !hasFilters && !modelHasMask && !shapedCorners && !modelCornerContinuous
-            && modelMaskedCorners == LoomCornerRadii.all && modelIsDoubleSided && drawnBox == nil
-    }
     var mayMove = false
     var hasFilters = false
     var pressTransform: CATransform3D?
@@ -383,17 +377,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
         set {
             super.cornerRadius = newValue
             modelCornerRadius = newValue
-        }
-    }
-
-    private var modelSpeed: Float = 1
-    final var customTiming: Bool { modelSpeed != 1 || modelAnchorPoint != CGPoint(x: 0.5, y: 0.5) }
-
-    override var speed: Float {
-        get { super.speed }
-        set {
-            super.speed = newValue
-            modelSpeed = newValue
         }
     }
 
@@ -1445,7 +1428,6 @@ final class TextLayer: LoomLayer {
     var align: Align = .start
     var renderedKey: TextRasterizer.Key?
     var generation = 0
-    var placedOffset = CGPoint.zero
     var placedAlone = false
     var selection: (range: NSRange, color: CGColor)? {
         didSet {
@@ -1806,7 +1788,6 @@ final class TextLayer: LoomLayer {
         endTextTrack()
         trackFrames = nil
         sampledContents = false
-        textTrackPending = false
         endLetters()
         dropMorph()
         dropStream()
@@ -1909,16 +1890,7 @@ final class TextLayer: LoomLayer {
     }
 
     private(set) var textTrack: CALayer?
-    private var textTrackSignature: (color: CGColor, size: CGSize, scale: CGFloat, box: UInt64)?
     static let textTrackKey = "loom.kf.text"
-
-    var textTrackPending = false
-
-    var textTrackStale: Bool {
-        if textTrackPending { return true }
-        guard let signature = textTrackSignature else { return false }
-        return !CFEqual(signature.color, color) || signature.size != bounds.size || signature.scale != contentsScale || signature.box != (box?.serial ?? 0)
-    }
 
     private(set) var textTrackOnSelf = false
 
@@ -1954,39 +1926,10 @@ final class TextLayer: LoomLayer {
 
     var trackFrames: TrackFrames?
 
-    func startTextTrack(_ contents: CAAnimation, hide: CAAnimation) {
-        endTextTrack()
-        LoomLayerTransaction.begin(animated: false)
-        textTrackPending = false
-        dropLive()
-        if (box?.string.length ?? 0) == 0, glyphs == nil, roll == nil, pathLetters == nil, !hasEffectSublayers {
-            textTrackOnSelf = true
-            contentsGravity = .center
-            add(contents, forKey: TextLayer.textTrackKey)
-        } else {
-            let track = LoomLayer()
-            track.anchorPoint = .zero
-            track.frame = bounds
-            track.contentsGravity = .center
-            track.contentsScale = contentsScale
-            textTrack = track
-            liftGlyphs(true)
-            addSublayer(track)
-            track.add(contents, forKey: TextLayer.textTrackKey)
-            glyphs?.add(hide, forKey: TextLayer.textTrackKey)
-        }
-        textTrackSignature = (color, bounds.size, contentsScale, box?.serial ?? 0)
-        renderedKey = nil
-        syncOnce = true
-        LoomLayerTransaction.commit()
-        refresh()
-    }
-
     func endTextTrack() {
         guard textTrackOnSelf || textTrack != nil else { return }
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
-        textTrackSignature = nil
         if textTrackOnSelf {
             textTrackOnSelf = false
             removeAnimation(forKey: TextLayer.textTrackKey)
@@ -3779,7 +3722,6 @@ extension CALayer {
 final class ScrollLayer: LoomLayer {
     let content = CALayer()
     var lastOffset = CGPoint(x: -1, y: -1)
-    var lastContentSize = CGSize.zero
     let indicator = CALayer()
     var horizontal = false
     var showsIndicator = true {
@@ -3814,7 +3756,6 @@ final class ScrollLayer: LoomLayer {
     }
 
     var revealFrom: CGPoint?
-    var revealTarget: CGFloat = 0
     var glideTrack: LoomGlideTrack?
     var glideChanged: (() -> Void)?
     var trackingBlend: LoomTrackingBlend?
@@ -3950,11 +3891,6 @@ final class ScrollLayer: LoomLayer {
         trailEnd = max(trailEnd, end)
     }
 
-    func shiftTrail(_ dy: CGFloat) {
-        guard dy != 0, let t = activeTrail else { return }
-        trail = (t.lowerBound + dy)...(t.upperBound + dy)
-    }
-
     func addResidual(y: CGFloat, curve: LoomCurve, offset: CGFloat, counter: Bool = true) {
         guard y != 0 else { return }
         let a = curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: 0, y: y)), to: NSValue(point: .zero), additive: true)
@@ -4019,20 +3955,6 @@ final class ScrollLayer: LoomLayer {
         guard !records.isEmpty else { return glide }
         let now = localTime
         return records.reduce(glide) { $0 + residual($1, at: now) }
-    }
-
-    func foldResiduals(committed: CGFloat) -> CGFloat {
-        pruneRecords()
-        let own = records.filter { $0.key.hasPrefix(ScrollLayer.residualPrefix) && !counterKeys.contains($0.key) }
-        guard own.count >= LoomMotionLayer.residualFoldLimit, own.count == records.count else { return 0 }
-        let now = localTime
-        let remaining = own.reduce(CGFloat(0)) { $0 + residual($1, at: now) }
-        for r in own {
-            content.removeAnimation(forKey: r.key)
-            mirror?.removeAnimation(forKey: r.key)
-        }
-        records.removeAll()
-        return remaining
     }
 
     weak var mirrorDocument: LoomMediaScrollContainer.Document?

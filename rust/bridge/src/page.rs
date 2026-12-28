@@ -196,6 +196,15 @@ struct Measurements {
     hosted: Option<Hosted>,
 }
 
+impl Measurements {
+    pub(super) fn clear_hosted_texts(&mut self) {
+        if let Some(hosted) = self.hosted.as_mut() {
+            hosted.texts.clear();
+            hosted.last_broke = None;
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct TextSample {
     raw_width: f64,
@@ -1883,6 +1892,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
         w.0[0] |= u8::from(!snapshot.layout.cleared_tokens().is_empty()) << 6;
         w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
+        w.0[0] |= u8::from(!snapshot.layout.needed_host_texts.is_empty()) << 7;
         live.scrolls.row_generation = snapshot.layout.row_generation;
         live.scrolls.revision = revision;
         live.scrolls.range = range;
@@ -2739,7 +2749,9 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 }
                 live.page.set_host_insets(edges).ok()?;
                 live.page.set_host_rows(rows);
-                if let Some(names) = names { live.page.set_host_texts(&names); }
+                if let Some(names) = names && live.page.set_host_texts(&names) {
+                    live.metrics.clear_hosted_texts();
+                }
                 live.page.set_looks_ahead(looks_ahead(*settings));
                 live.page.set_loop_pause(pause);
                 live.metrics.install(metrics, reset, total);

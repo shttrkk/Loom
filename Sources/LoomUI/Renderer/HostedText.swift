@@ -141,6 +141,24 @@ public final class HostedText {
     init?() { nil }
     #endif
 
+    var isComplex: Bool { tiles != nil || !spoilers.isEmpty || !emoji.isEmpty || !links.isEmpty || !actions.isEmpty || before != nil }
+
+    func rustPacket(id: String, generation: Int64) -> Value {
+        let gen = Value.int(Int(truncatingIfNeeded: generation))
+        if isComplex { return .list([.string(id), gen, .int(1)]) }
+        func rgba(_ ink: Ink) -> [Value] { [ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) } }
+        let encoded: [Value] = steps.map { step in
+            switch step {
+            case let .fill(r, ink):
+                return .list([.int(0), .double(Double(r.minX)), .double(Double(r.minY)), .double(Double(r.width)), .double(Double(r.height))] + rgba(ink))
+            case let .letters(p):
+                let s = p.span, f = s.face, color: Value = p.ink.map { .list(rgba($0)) } ?? .null
+                return .list([.int(1), .string(s.text), .string(f.family), .double(f.size), .double(f.weight), .string(LoomFontFeatures.tags(of: f.features) ?? ""), .double(s.kern), .int(Int(s.flags | (f.tabular ? 8 : 0))), color, .double(p.x), .double(p.baseline), .int(p.line)])
+            }
+        }
+        return .list([.string(id), gen, .int(0), .double(Double(size.width)), .double(Double(size.height)), baseline.map { .double(Double($0)) } ?? .null, .int(lines), .list(encoded)])
+    }
+
     func uncovered(at time: Double) -> HostedText {
         reveal?()
         return uncovered((self, time))
