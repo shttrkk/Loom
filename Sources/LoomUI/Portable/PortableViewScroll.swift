@@ -166,7 +166,10 @@ public extension LoomView {
         notifyGestureObservers(element, started: started, gesture: gesture)
     }
 
-    @_spi(LoomDesktop) var followsScroll: Bool { !mounted.isEmpty || !mountedLayers.isEmpty || !scrollObservers.entries.isEmpty }
+    @_spi(LoomDesktop) var followsScroll: Bool {
+        !mounted.isEmpty || !mountedLayers.isEmpty || !scrollObservers.entries.isEmpty
+            || (hostedLayers != nil || slots != nil) && runtime.document.nodes.contains { $0.kind == .media ? hostedLayers != nil || media != nil || !childDocuments.isEmpty : nativeKinds.contains($0.kind) }
+    }
 
     func advanceScrolling() {
         advanceMoves()

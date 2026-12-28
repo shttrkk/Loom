@@ -10,6 +10,7 @@ public class LoomLayoutState {
     public internal(set) final var measureCount = 0
     package internal(set) final var alternativeSwitchCount = 0
     package var mediaGeneration = 1
+    private var syncedMedia = 0
     public final var scale: CGFloat = 2, interfaceScale: CGFloat = 1
     public final var fractionalFrames = false
     public final var visibleResizeOnly = false, visibleReflowOnly = false, resizeMargin: CGFloat = 250
@@ -65,6 +66,16 @@ extension LoomRustSession {
         runtime.restoreDeferredFlush()
         _ = runtime.flush()
         return runtime.root.adoptPageFrames(&frames, runtime: runtime) && frames.isAtEnd
+    }
+}
+#elseif LOOM_PORTABLE
+extension LoomLayoutState {
+    package func syncPageLayout(_ runtime: LoomRuntime, in size: CGSize) {
+        guard let page = runtime.pageSession, page.dirty || page.layoutSize != size || syncedMedia != mediaGeneration else { return }
+        let flags = (rightToLeft ? 2 : 0) | 8192
+        guard page.render([.double(size.width), .double(size.height), .double(LoomHostClock.now), .double(interfaceScale), .double(scale), .int(flags), .null, .int(mediaGeneration)], []) else { return }
+        syncedMedia = mediaGeneration
+        if page === hostedSession { page.dirty = true }
     }
 }
 #endif

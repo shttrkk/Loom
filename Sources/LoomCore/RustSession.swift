@@ -126,6 +126,7 @@ package final class LoomRustSession {
     private var timers: LoomActionTimers?
     var timerLimit: Bool { failure as? LoomPageFailure == .timerLimit }
     package var dirty = true, changesFromRender = false
+    package var layoutSize: CGSize?
     private var chunks: [UInt8] = [], chunkShapes: [LoomShape] = []
     static let initialSurface: Value = .list([.int(0), .int(0), .int(0), .int(1), .int(1), .int(0), .null, .int(0)])
 
@@ -316,7 +317,9 @@ package final class LoomRustSession {
         var command: [Value] = [.string("render"), .list(settings), .list(scrolls)]
         if let theme { command.append(.list([theme.0, theme.1])) }
         if let rowMotion { command.append(.double(rowMotion)); self.rowMotion = nil }
-        return accept(command) != nil
+        guard accept(command) != nil else { return false }
+        if settings.count >= 2, let w = settings[0].asDouble, let h = settings[1].asDouble { layoutSize = CGSize(width: w, height: h) }
+        return true
     }
     package func drop(_ contents: LoomDropContents, phase: String, at point: CGPoint) -> Bool {
         var taken = false

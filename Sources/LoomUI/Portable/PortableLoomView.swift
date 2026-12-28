@@ -1178,6 +1178,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         mountedHierarchy = hierarchy
         let kinds = nativeKinds.union([.media])
         guard let page = presentedPage else { return }
+        #if !LOOM_NO_SWIFT_ENGINE
+        layoutEngine.syncPageLayout(runtime, in: frame.size)
+        #endif
         let requested = kinds.map { Value.int(Int($0.rawValue)) }
         let change = pageSlots.update(page, requested, runtime.document, controls: true, follows: { [slots] in slots?.control(of: $0)?.followsAncestorOpacity == true }, remove: { _ in })
         pendingChildViews.bind(pageSlots)
