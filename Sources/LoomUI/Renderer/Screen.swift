@@ -824,8 +824,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.reducesMotion = reducesMotion
         #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage { checkReorder() }
-        if RustHostedPage.rustOnly || RustHostedPage.isOn && hostedRefusal?.runtime != ObjectIdentifier(runtime) {
-            guard drawRustPage(size, scale: scale, time: time, canvas: canvas) else { return }
+        if RustHostedPage.rustOnly || RustHostedPage.isOn && hostedRefusal?.runtime != ObjectIdentifier(runtime), drawRustPage(size, scale: scale, time: time, canvas: canvas) || !painter.isStage {
+            guard drawsRustPage else { return }
             adjusted = nil
             hoverAfterRustChange()
             return finishRustPage(at: time)
