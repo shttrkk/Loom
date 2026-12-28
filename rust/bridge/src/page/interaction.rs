@@ -53,8 +53,11 @@ pub fn set_typing_host(host: TypingHost) {
     let _ = TYPING.set(host);
 }
 
-fn scalar_ends(text: &str) -> Vec<usize> {
-    text.char_indices().map(|(at, c)| at + c.len_utf8()).collect()
+fn character_ends(text: &str) -> Vec<usize> {
+    loom_strings::characters(text).scan(0, |end, character| {
+        *end += character.len();
+        Some(*end)
+    }).collect()
 }
 
 fn typed(v: Input<'_>) -> Option<Typed<'_>> {
@@ -90,7 +93,7 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
         _ => None,
     };
     let host = TYPING.get();
-    let rules = Segmented(host.map_or(scalar_ends, |host| host.clusters));
+    let rules = Segmented(host.map_or(character_ends, |host| host.clusters));
     let rows = host
         .filter(|_| !matches!(input, Typed::Focus(..)))
         .zip(live.page.focused_identity())
@@ -445,6 +448,74 @@ mod tests {
         surface.reduces_motion = true;
         perform(live, surface, &[], &[], Output::Advance).unwrap();
         id
+    }
+
+    fn type_field(id: u64, input: Typed<'_>) -> u8 {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        type_into(live, input, live.surface).unwrap()[4]
+    }
+
+    #[test]
+    fn hosted_field_limits_paste_at_a_character_boundary() {
+        let id = open(r#"state name = ""
+            TextField("Name", text: $name).limit(2)"#);
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Text("e"));
+        type_field(id, Typed::Paste("\u{301}👩‍👧z"));
+        crate::with_page_snapshot(id, |s| {
+            let edit = &s.layout.active_field(0).unwrap().edit;
+            assert_eq!(edit.text(), "e\u{301}👩‍👧");
+            assert_eq!(edit.caret(), 7);
+        }).unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn hosted_field_filters_typing_and_paste_before_counting() {
+        let id = open(r#"state digits = ""
+            TextField("Digits", text: $digits).allow("[0-9]").limit(3)"#);
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Text("a"));
+        type_field(id, Typed::Text("1"));
+        type_field(id, Typed::Paste("b2"));
+        type_field(id, Typed::Paste("٢34"));
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.layout.active_field(0).unwrap().edit.text(), "123");
+        }).unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn hosted_field_masks_each_character_and_never_exports_the_selection() {
+        use loom_runtime::controls::keyboard::COMMAND;
+        let id = open(r#"state pin = ""
+            TextField("Password", text: $pin).secure()"#);
+        assert_eq!(type_field(id, Typed::Focus(Some(0), None)), 1);
+        type_field(id, Typed::Marked { text: "x", start: 1, end: 1 });
+        crate::with_page_snapshot(id, |s| {
+            let edit = &s.layout.active_field(0).unwrap().edit;
+            assert!(edit.text().is_empty() && !edit.multiline);
+        }).unwrap();
+        assert_eq!(type_field(id, Typed::Text("e\u{301}👩‍👧")), 5);
+        type_field(id, Typed::Caret { offset: 1, word: false });
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.layout.active_field(0).unwrap().edit.caret(), 1);
+        }).unwrap();
+        type_field(id, Typed::Key { code: 119, letter: None, flags: 0 });
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.layout.active_field(0).unwrap().edit.caret(), 2);
+        }).unwrap();
+        for (code, letter) in [(0, "a"), (8, "c"), (7, "x")] {
+            assert_eq!(type_field(id, Typed::Key { code, letter: Some(letter), flags: COMMAND }), 1);
+        }
+        crate::with_page_snapshot(id, |s| {
+            let edit = &s.layout.active_field(0).unwrap().edit;
+            assert!(edit.text() == "••" && edit.selection() == (0..2));
+            assert!(s.access.iter().any(|node| node.label == "Password" && node.value.is_none()));
+        }).unwrap();
+        assert!(crate::free(id));
     }
 
     fn act(id: u64, action: u32, values: &[f64]) -> bool {

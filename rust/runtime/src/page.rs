@@ -2408,24 +2408,30 @@ impl<'doc> Page<'doc> {
         let node = &self.session.instances()[instance as usize];
         let identity = node.identity;
         let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
-        if props.iter().any(|p| p.key == 63 && p.action.is_none() && self.session.values().truth(p.value).unwrap_or(true)) {
-            return Ok(Default::default());
-        }
+        let value = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map(|p| p.value);
+        let values = self.session.values();
+        let secure = value(63).is_some_and(|v| values.truth(v).unwrap_or(true));
+        let limit = value(64).and_then(|v| values.integer(v)).unwrap_or(0).max(0) as usize;
         let binding = props.iter().find(|p| p.key == 37).and_then(|p| p.binding);
         let changes = props.iter().any(|p| p.key == 36 && p.action.is_some());
-        let lines = props
-            .iter()
-            .find(|p| p.key == 27 && p.action.is_none())
-            .and_then(|p| self.session.values().integer(p.value))
-            .unwrap_or(1);
+        let multiline = crate::controls::editing::FieldActions {
+            plain: node.kind == crate::layout::tree::Kind::TextField as u8,
+            line_limit: value(27).and_then(|v| values.integer(v)).unwrap_or(1),
+            secure,
+            ..Default::default()
+        }.takes_lines();
         let text = self.layout.content(&self.session, instance)?.0;
         let typing = match &mut interaction.typing {
             Some(typing) if typing.identity == identity => {
                 typing.follow(&text);
                 typing
             }
-            slot => slot.insert(Typing::new(identity, &text, lines > 1, 0, system)),
+            slot => slot.insert(Typing::new(identity, &text, multiline, limit, system)),
         };
+        typing.editing.secure = secure;
+        typing.editor.edit.multiline = multiline;
+        typing.editor.edit.limit = limit;
+        interaction.view.sync_field_allow(identity, &mut typing.editor.edit);
         let mut outcome = typing
             .apply(rules, rows, system, input)
             .map_err(|_| Error::InvalidReference)?;

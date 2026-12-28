@@ -55,7 +55,7 @@ final class RustHostedPage {
     }
 
     static func typesInto(_ node: Node) -> Bool {
-        let held: [PropKey] = [.onChange, .onTap, .onFocus, .secure, .limit, .allow]
+        let held: [PropKey] = [.onChange, .onTap, .onFocus]
         return Screen.rustKeys && !node.props.contains { prop in held.contains(prop.key) }
     }
 

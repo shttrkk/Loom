@@ -27,7 +27,7 @@ impl Characters for Segmented {
                 bytes: cluster.len(),
                 letter: first.is_alphabetic(),
                 number: first.is_numeric(),
-                decimal: first.to_digit(10).map(|d| d as u8),
+                decimal: crate::builtins::standard::decimal_digit(first).map(|d| d - b'0'),
                 newline: matches!(
                     first,
                     '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
@@ -40,6 +40,7 @@ impl Characters for Segmented {
     }
 }
 
+#[derive(Default)]
 pub struct Row {
     pub units: Range<usize>,
     pub y: f64,
@@ -183,7 +184,7 @@ pub struct Outcome {
 pub struct Typing {
     pub identity: InstanceId,
     pub editor: FieldEditor,
-    editing: Editing,
+    pub(crate) editing: Editing,
 }
 
 impl Typing {
@@ -195,6 +196,7 @@ impl Typing {
         system: System,
     ) -> Self {
         let mut editing = Editing::default();
+        editing.field = true;
         editing.windows = system == System::Windows;
         editing.mac = system == System::Mac;
         Self {
@@ -237,6 +239,7 @@ impl Typing {
                 }
                 self.editing.reset_selection();
             }
+            Typed::Marked { .. } if self.editing.secure => {}
             Typed::Marked { text, start, end } => {
                 self.editor.edit.mark(text, Some(start..end));
                 self.editing.reset_selection();
@@ -244,7 +247,9 @@ impl Typing {
             Typed::Unmark => self.editor.edit.unmark(rules)?,
             Typed::Focus(..) => {}
             Typed::Caret { offset, word } => {
-                self.editing.click(&mut self.editor.edit, rules, offset, word)?;
+                let edit = &mut self.editor.edit;
+                let offset = if self.editing.secure { edit.utf16_for_character(rules, offset)? } else { offset };
+                self.editing.click(edit, rules, offset, word)?;
             }
             Typed::Key {
                 code,
@@ -275,7 +280,7 @@ impl Typing {
                 }
                 if matches!(command, "copy:" | "cut:") {
                     edit.unmark(rules)?;
-                    if flags & COMMAND != 0 && !edit.selection().is_empty() {
+                    if !self.editing.secure && flags & COMMAND != 0 && !edit.selection().is_empty() {
                         out.copied = Some(edit.selected().to_owned());
                         if command == "cut:" {
                             edit.replace(rules, "", EditKind::Other)?;
@@ -283,12 +288,22 @@ impl Typing {
                     }
                     return Ok(out);
                 }
+                let hidden;
+                let geometry = if self.editing.secure {
+                    hidden = Rows {
+                        rows: vec![Row { units: 0..edit.length(), ..Default::default() }],
+                        visible_height: 0.,
+                    };
+                    &hidden
+                } else {
+                    rows
+                };
                 let context = Context {
                     rules,
-                    geometry: rows,
+                    geometry,
                     permissions: Permissions {
                         editable: true,
-                        exports: true,
+                        exports: !self.editing.secure,
                         imports: true,
                     },
                     session: self.editor.session,
