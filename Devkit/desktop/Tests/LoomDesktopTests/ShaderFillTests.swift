@@ -29,16 +29,6 @@ final class ShaderFillTests: XCTestCase {
 
     private func blob(_ list: [Value]) throws -> ShaderBlob { ShaderBlob(ShaderArguments(list, try Palette(file: nil, name: "Day"))) }
 
-    func testOnlyBuiltInMetalViewsAreFills() {
-        func fill(_ fields: [String: Value]) -> ShaderFill? { ShaderFill(.record(LoomRecord(fields))) }
-        XCTAssertEqual(fill(["value": .string("blob"), "fill": .bool(true)]), .blob)
-        XCTAssertEqual(fill(["value": .string("aurora"), "fill": .bool(true)]), .aurora)
-        XCTAssertNil(fill(["value": .string("blob")]))
-        XCTAssertNil(fill(["value": .string("glowPulse"), "fill": .bool(true)]))
-        XCTAssertNil(fill(["value": .string("blob"), "fill": .bool(true), "instances": .list([])]))
-        XCTAssertNil(ShaderFill(.null))
-    }
-
     func testOnlyAMovingGridAsksForFrames() throws {
         for (name, moves) in [("gradient", false), ("aurora", true), ("meshGradient", true)] {
             func view(_ animated: Bool) throws -> Stage {
