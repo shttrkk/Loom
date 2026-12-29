@@ -249,6 +249,36 @@ final class CardTests: DocumentsCase {
         XCTAssertEqual(page?.runtime.value(of: "keys"), .int(1))
     }
 
+    func testEscapeCancelsALiftedRowAndThenClosesTheModal() throws {
+        _ = try openModal("""
+        state moves = 0
+        VStack(spacing: 0) {
+            for row in ["a", "b", "c", "d"] key row {
+                Rect().frame(width: 200, height: 40).id(row).tooltip("tip " + row).onTap {}
+            }.onMove { moves = moves + 1 }
+        }
+        """)
+        let a = try place("a"), c = try place("c")
+        let first = { self.top?.hit(CGPoint(x: 100, y: 20)) { !$0.style.id.isEmpty }?.element.style.id }
+        mouse(1, Float(a.midX), Float(a.midY), 0, 1, 0)
+        move(to: CGPoint(x: c.midX, y: c.midY), held: true)
+        draw(after: 1)
+        XCTAssertEqual(top?.isReordering, true)
+        XCTAssertEqual(top?.showsTooltip, false)
+        XCTAssertNil(top?.tooltip)
+        XCTAssertNil(Desktop.screen?.tooltip)
+        XCTAssertEqual(first(), "b")
+        try press("escape")
+        XCTAssertNotNil(Desktop.card)
+        XCTAssertEqual(top?.isReordering, false)
+        XCTAssertEqual(first(), "a")
+        mouse(2, Float(c.midX), Float(c.midY), 0, 1, 0)
+        draw()
+        XCTAssertEqual(top?.runtime.value(of: "moves"), .int(0))
+        try press("escape")
+        XCTAssertNil(Desktop.card)
+    }
+
     func testAModalFindsAViewWhereItsMatrixDrawsIt() throws {
         _ = try openModal("""
         state taps = 0
