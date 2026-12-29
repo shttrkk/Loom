@@ -194,6 +194,7 @@ struct Interaction {
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
     typing_system: Option<crate::controls::input_keys::System>,
+    host_field: Option<crate::layout::HostField>,
     entry: Option<crate::identity::InstanceId>,
     entry_clicks: i64,
     activation: Option<(u64, InstanceId)>,
@@ -3621,11 +3622,38 @@ impl<'doc> Page<'doc> {
         }
         let place = |id| self.session.instances().iter().position(|item| item.identity == id).ok_or(Error::InvalidReference);
         let next = id.map(place).transpose()?.map(|at| at as u32);
-        let controls = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.controls;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        if next.is_some() {
+            state.host_field = None;
+        }
+        let controls = &mut state.controls;
         if controls.focus == next {
             return Ok(false);
         }
         (controls.focus, controls.pending_field) = (next, None);
+        self.show_rows_again();
+        Ok(true)
+    }
+
+    pub fn set_host_field(&mut self, next: Option<crate::layout::HostField>) -> Result<bool> {
+        self.sync_controls()?;
+        let place = |id| self.session.instances().iter().position(|item| item.identity == id).map(|at| at as u32);
+        let focus = next.as_ref().and_then(|field| place(field.identity()));
+        if next.is_some() && focus.is_none() {
+            return Ok(false);
+        }
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let previous = state.host_field.as_ref().and_then(|field| place(field.identity()));
+        if state.host_field == next && (next.is_none() || state.controls.focus == focus) {
+            return Ok(false);
+        }
+        state.host_field = next;
+        if let Some(focus) = focus {
+            state.typing = None;
+            (state.controls.focus, state.controls.pending_field) = (Some(focus), None);
+        } else if state.typing.is_none() && (previous.is_none() || state.controls.focus == previous) {
+            (state.controls.focus, state.controls.pending_field) = (None, None);
+        }
         self.show_rows_again();
         Ok(true)
     }
@@ -4411,6 +4439,7 @@ impl<'doc> Page<'doc> {
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| {
             let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+            state.host_field = None;
             state.controls.set_focus(next);
             let captured = state.controls.capture(&mut self.session);
             self.session.project(|session| {
@@ -4554,8 +4583,9 @@ impl<'doc> Page<'doc> {
             };
             self.layout.point(&self.session, pointed)?;
             let in_front = state.typing.as_ref().map(|_| !surface.inactive);
+            let host_field = state.typing.is_none().then_some(state.host_field.as_ref()).flatten();
             let typing = state.typing.as_mut().zip(state.typing_system);
-            focus_events = self.layout.focus_outline_at(&self.session, focus, &mut state.view, surface.now, field, in_front, typing)?;
+            focus_events = self.layout.focus_outline_at(&self.session, focus, &mut state.view, surface.now, field, in_front, typing, host_field)?;
             self.layout.follow_held_token(&self.session)?;
         }
         self.layout.follow_misspelled(&self.session)?;

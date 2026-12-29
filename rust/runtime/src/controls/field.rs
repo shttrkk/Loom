@@ -124,6 +124,16 @@ impl TextEdit {
         self.run.is_some_and(|(kind, _)| kind == EditKind::Deleting)
     }
 
+    pub fn shown(text: &str, anchor: usize, caret: usize, marked: Option<Range<usize>>, multiline: bool) -> Self {
+        let mut edit = Self::new(text, 0, multiline);
+        edit.select(anchor, caret);
+        edit.marked = marked.map(|range| {
+            let start = edit.snapped(range.start);
+            start..edit.snapped(range.end).max(start)
+        });
+        edit
+    }
+
     pub(crate) fn for_display(&self) -> Self {
         Self {
             state: self.state.clone(),

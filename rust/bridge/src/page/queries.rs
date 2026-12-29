@@ -1205,6 +1205,47 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             w.byte(page.switch_side(id)?.into())?;
         }
+        [Input::Text("hostField")] => {
+            w.byte(page.set_host_field(None).ok()?.into())?;
+        }
+        [Input::Text("hostField"), way, Input::Int(0), Input::Text(text), anchor, caret, from, to, Input::Bool(multiline), Input::Bool(key_window), since, token] => {
+            let identity = row_ways::rows(page, &[way])?.pop()??;
+            let marked = match (from, to) {
+                (Input::Null, Input::Null) => None,
+                _ => Some(integer::<usize>(from)?..integer::<usize>(to)?),
+            };
+            let edit = loom_runtime::controls::field::TextEdit::shown(text, integer(anchor)?, integer(caret)?, marked, multiline);
+            let token = match token {
+                Input::Null => None,
+                value => Some(integer::<usize>(value)?),
+            };
+            let field = loom_runtime::layout::HostField::Text {
+                identity,
+                edit,
+                key_window,
+                since: number(since)?,
+                token,
+            };
+            w.byte(page.set_host_field(Some(field)).ok()?.into())?;
+        }
+        [Input::Text("hostField"), way, Input::Int(1), part] => {
+            let identity = row_ways::rows(page, &[way])?.pop()??;
+            let part = match part {
+                Input::Null => None,
+                value => Some(integer::<usize>(value)?),
+            };
+            let field = loom_runtime::layout::HostField::Time { identity, part };
+            w.byte(page.set_host_field(Some(field)).ok()?.into())?;
+        }
+        [Input::Text("hostField"), way, Input::Int(2), Input::Text(text), caret] => {
+            let identity = row_ways::rows(page, &[way])?.pop()??;
+            let field = loom_runtime::layout::HostField::Code {
+                identity,
+                text: text.to_owned(),
+                caret: integer(caret)?,
+            };
+            w.byte(page.set_host_field(Some(field)).ok()?.into())?;
+        }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);
@@ -4637,4 +4678,128 @@ fn host_text_layouts_round_trip_validate_replace_and_drop() {
     let bytes = query(many_id, &[Input::Text("neededHostTexts")]).unwrap();
     assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 0);
     assert!(crate::free(many_id));
+}
+
+#[cfg(test)]
+#[test]
+fn host_field_syncs_text_secure_search_token_time_and_code_outlines() {
+    use super::{Output, motion_tests, step, with_page_snapshot};
+    use loom_runtime::layout::tree::Kind;
+    let document = motion_tests::test_document(r#"
+        state text = "Adam"
+        state secret = "secret"
+        state query = ""
+        state tokenText = ""
+        state tokens = [["id": 1, "title": "Alice"], ["id": 2, "title": "Bob"]]
+        state time = ["hours": 9, "minutes": 5]
+        state code = "12"
+        VStack(spacing: 4) {
+            TextField("Name", text: $text).id("plain").frame(width: 200, height: 30).onChange { emit("c", newValue) }
+            TextField("Pass", text: $secret).secure(true).id("pass").frame(width: 200, height: 30)
+            SearchField("Find", text: $query).id("search").frame(width: 200, height: 30)
+            TokenField("To", text: $tokenText, tokens: tokens).id("tokens").frame(width: 200, height: 36)
+            TimePicker(time: time).id("time").frame(width: 120, height: 30)
+            CodeField(count: 4, code: $code).id("code").frame(width: 200, height: 40)
+        }
+    "#);
+    let id = host::tests::hosted_document(&document, 1);
+    let tick = || {
+        let mut packet = b"LPI0".to_vec();
+        packet.extend_from_slice(&0.0f64.to_le_bytes());
+        assert_eq!(step(id, Some(&packet), Output::Advance).state, crate::DONE);
+    };
+    tick();
+    let path_for = |instance: u32| {
+        with_page_snapshot(id, |s| {
+            let items = s.session.instances();
+            let mut chain = Vec::new();
+            let mut cur = Some(instance);
+            while let Some(i) = cur {
+                let item = &items[i as usize];
+                chain.push(item.node.0 as i64);
+                cur = item.parent;
+            }
+            chain.reverse();
+            chain.into_iter().flat_map(|node| [Input::Int(node), Input::Int(0), Input::Null]).collect::<Vec<_>>()
+        }).unwrap()
+    };
+    let at = |kind: Kind| {
+        with_page_snapshot(id, |s| {
+            s.session.instances().iter().position(|n| n.kind == kind as u8).unwrap() as u32
+        }).unwrap()
+    };
+    let pass_idx = with_page_snapshot(id, |s| {
+        s.session.instances().iter().rposition(|n| n.kind == Kind::TextField as u8).unwrap() as u32
+    }).unwrap();
+    let plain_idx = at(Kind::TextField);
+    let search_idx = at(Kind::SearchField);
+    let token_idx = at(Kind::TokenField);
+    let time_idx = at(Kind::TimePicker);
+    let code_idx = at(Kind::CodeField);
+    let plain_way = path_for(plain_idx);
+    let pass_way = path_for(pass_idx);
+    let search_way = path_for(search_idx);
+    let token_way = path_for(token_idx);
+    let time_way = path_for(time_idx);
+    let code_way = path_for(code_idx);
+    assert_eq!(query(id, &[
+        Input::Text("hostField"), Input::List(&plain_way), Input::Int(0), Input::Text("Adam"),
+        Input::Int(4), Input::Int(2), Input::Null, Input::Null,
+        Input::Bool(false), Input::Bool(true), Input::Double(0.0), Input::Null,
+    ]).unwrap(), [1]);
+    tick();
+    with_page_snapshot(id, |s| {
+        let active = s.layout.active_field(plain_idx).unwrap();
+        assert_eq!(active.edit.text(), "Adam");
+        assert_eq!((active.edit.anchor(), active.edit.caret()), (4, 2));
+        assert!(active.key_window);
+    });
+    assert_eq!(query(id, &[
+        Input::Text("hostField"), Input::List(&pass_way), Input::Int(0), Input::Text("secret"),
+        Input::Int(6), Input::Int(4), Input::Null, Input::Null,
+        Input::Bool(false), Input::Bool(true), Input::Double(0.0), Input::Null,
+    ]).unwrap(), [1]);
+    tick();
+    with_page_snapshot(id, |s| {
+        let active = s.layout.active_field(pass_idx).unwrap();
+        assert_eq!(active.edit.text(), "••••••");
+        assert_eq!((active.edit.anchor(), active.edit.caret()), (6, 4));
+    });
+    assert_eq!(query(id, &[
+        Input::Text("hostField"), Input::List(&search_way), Input::Int(0), Input::Text(""),
+        Input::Int(0), Input::Int(0), Input::Null, Input::Null,
+        Input::Bool(false), Input::Bool(true), Input::Double(0.0), Input::Null,
+    ]).unwrap(), [1]);
+    tick();
+    with_page_snapshot(id, |s| {
+        assert!(s.layout.search_is_open(search_idx, s.session.instances()[search_idx as usize].identity));
+    });
+    assert_eq!(query(id, &[
+        Input::Text("hostField"), Input::List(&token_way), Input::Int(0), Input::Text(""),
+        Input::Int(0), Input::Int(0), Input::Null, Input::Null,
+        Input::Bool(false), Input::Bool(true), Input::Double(0.0), Input::Int(1),
+    ]).unwrap(), [1]);
+    tick();
+    with_page_snapshot(id, |s| {
+        let token = s.layout.active_field(token_idx).unwrap().token.unwrap();
+        assert_eq!(token.id, 2);
+    });
+    assert_eq!(query(id, &[Input::Text("hostField"), Input::List(&time_way), Input::Int(1), Input::Int(1)]).unwrap(), [1]);
+    tick();
+    with_page_snapshot(id, |s| {
+        assert_eq!(s.layout.time_field(time_idx), Some(1));
+    });
+    assert_eq!(query(id, &[Input::Text("hostField"), Input::List(&code_way), Input::Int(2), Input::Text("12"), Input::Int(2)]).unwrap(), [1]);
+    tick();
+    with_page_snapshot(id, |s| {
+        assert_eq!(s.layout.active_code(code_idx), Some(("12", 2)));
+    });
+    assert_eq!(query(id, &[Input::Text("hostField")]).unwrap(), [1]);
+    tick();
+    with_page_snapshot(id, |s| {
+        assert!(s.layout.focused_field().is_none());
+        assert_eq!(s.layout.time_field(time_idx), None);
+        assert_eq!(s.layout.active_code(code_idx), None);
+    });
+    assert!(crate::free(id));
 }

@@ -134,7 +134,7 @@ extension Screen: LoomViewSurface {
     public func focusInput(_ element: Element, selectAll: Bool) -> Bool {
         guard !element.style.disabled else { return false }
         #if !os(Android)
-        if drawsRustPage { return hostedPage?.handles([element]).first.map { findRustField(.int($0.id), selectAll ? 1 : 0) } == true }
+        if asksRust, hostedPage?.handles([element]).first.map({ findRustField(.int($0.id), selectAll ? 1 : 0) }) == true { return true }
         #endif
         return focus(element, selectAll: selectAll)
     }

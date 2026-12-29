@@ -539,7 +539,10 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 }
                 if !self.truth(e, key::SECURE)? {
                     let instance = self.page.instance_of(e);
-                    view.value = Some(self.page.content(self.session, instance)?.0);
+                    view.value = Some(match self.page.active_field(instance) {
+                        Some(active) => active.edit.text().to_owned(),
+                        None => self.page.content(self.session, instance)?.0,
+                    });
                 }
             }
             Kind::Segments => {

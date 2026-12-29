@@ -13,7 +13,7 @@ mod load_more;
 mod misspelled;
 pub use misspelled::Misspelled;
 mod focus_outline;
-pub use focus_outline::SEARCH_SLIDE;
+pub use focus_outline::{HostField, SEARCH_SLIDE};
 pub mod page;
 mod pointed;
 pub use pointed::Pointed;

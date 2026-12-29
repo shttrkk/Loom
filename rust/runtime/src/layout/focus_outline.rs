@@ -20,6 +20,34 @@ use crate::{
 
 pub const SEARCH_SLIDE: f64 = 0.2;
 
+#[derive(Clone, PartialEq)]
+pub enum HostField {
+    Text {
+        identity: InstanceId,
+        edit: TextEdit,
+        key_window: bool,
+        since: f64,
+        token: Option<usize>,
+    },
+    Time {
+        identity: InstanceId,
+        part: Option<usize>,
+    },
+    Code {
+        identity: InstanceId,
+        text: String,
+        caret: usize,
+    },
+}
+
+impl HostField {
+    pub fn identity(&self) -> InstanceId {
+        match *self {
+            Self::Text { identity, .. } | Self::Time { identity, .. } | Self::Code { identity, .. } => identity,
+        }
+    }
+}
+
 #[derive(PartialEq)]
 pub(crate) enum FocusOutline {
     Ring {
@@ -51,7 +79,7 @@ impl PageLayout {
         focus: Option<u32>,
         controls: &mut ControlPage,
     ) -> Result<()> {
-        self.focus_outline_at(session, focus, controls, 0., None, None, None).map(drop)
+        self.focus_outline_at(session, focus, controls, 0., None, None, None, None).map(drop)
     }
 
     pub fn focus_outline_in_window(
@@ -61,7 +89,7 @@ impl PageLayout {
         controls: &mut ControlPage,
         key_window: bool,
     ) -> Result<()> {
-        self.focus_outline_at(session, focus, controls, 0., None, Some(key_window), None).map(drop)
+        self.focus_outline_at(session, focus, controls, 0., None, Some(key_window), None, None).map(drop)
     }
 
     pub fn field_time(&self) -> Option<f64> {
@@ -272,14 +300,15 @@ impl PageLayout {
         update: Option<FieldUpdate<'_>>,
         window: Option<bool>,
         typing: Option<(&mut Typing, System)>,
+        host: Option<&HostField>,
     ) -> Result<Vec<Event<'static>>> {
         if focus.is_none() && self.outline.is_none() && self.open_searches.is_empty() && self.search_turns.is_empty() {
-            self.move_focus_outline(session, focus, controls, time, update, window, typing)?;
+            self.move_focus_outline(session, focus, controls, time, update, window, typing, host)?;
             return Ok(Vec::new());
         }
         self.search_turns.retain(|&(_, start)| time < start + SEARCH_SLIDE);
         let before = self.search_opens();
-        self.move_focus_outline(session, focus, controls, time, update, window, typing)?;
+        self.move_focus_outline(session, focus, controls, time, update, window, typing, host)?;
         let after = self.search_opens();
         let (at, before_step, latest) = self.outlined;
         let same_data = session.revision() == if at == time { before_step } else { latest };
@@ -338,6 +367,7 @@ impl PageLayout {
         update: Option<FieldUpdate<'_>>,
         window: Option<bool>,
         typing: Option<(&mut Typing, System)>,
+        host: Option<&HostField>,
     ) -> Result<()> {
         self.follow_searches(session, focus)?;
         let held = focus.and_then(|instance| session.instances().get(instance as usize)).map(|node| node.identity);
@@ -352,7 +382,7 @@ impl PageLayout {
                 && !target.control.disabled
             {
                 if target.control.kind == Kind::Field {
-                    return self.focus_field(session, instance, time, update, window, typing);
+                    return self.focus_field(session, instance, time, update, window, typing, host);
                 }
                 if let Some(ring) = scene.ring(instance, self.paint(element).radius, |id| {
                     scene.placed_focus_frame(id, true)
@@ -377,12 +407,14 @@ impl PageLayout {
         update: Option<FieldUpdate<'_>>,
         window: Option<bool>,
         typing: Option<(&mut Typing, System)>,
+        host: Option<&HostField>,
     ) -> Result<()> {
         let node = &session.instances()[instance as usize];
         let props = node
             .properties
             .slice(session.properties())
             .ok_or(crate::values::Error::InvalidReference)?;
+        let host = host.filter(|field| field.identity() == node.identity);
         if Element::from_code(node.kind) == Some(Element::TimePicker) {
             let identity = node.identity;
             let mut entry = match &self.outline {
@@ -391,7 +423,13 @@ impl PageLayout {
             };
             let markers = props.iter().rev().find(|p| p.key == 66 && p.action.is_none());
             entry.show(TimeValue::read(session.values(), markers.map_or(Value::Null, |p| p.value))?);
-            if entry.focused.is_none() {
+            if let Some(HostField::Time { part, .. }) = host {
+                if let Some(part) = *part {
+                    entry.select(part);
+                } else {
+                    entry.focused = None;
+                }
+            } else if entry.focused.is_none() {
                 entry.begin(None);
             }
             self.set_outline(Some(FocusOutline::Time { instance, identity, entry }));
@@ -401,6 +439,12 @@ impl PageLayout {
         if Element::from_code(node.kind) == Some(Element::CodeField) {
             let identity = node.identity;
             let secret = props.iter().any(|p| p.action.is_none() && p.key == 241 && values.truth(p.value).unwrap_or(true));
+            if let Some(HostField::Code { text, caret, .. }) = host {
+                if !secret && !self.active_code(instance).is_some_and(|(t, c)| t == text && c == *caret) {
+                    self.set_outline(Some(FocusOutline::Code { instance, identity, text: text.clone(), caret: *caret }));
+                }
+                return Ok(());
+            }
             let update = update.filter(|u| u.identity == identity);
             let typed = if update.is_none() { self.follow_code(session, instance)? } else { None };
             let old = match self.outline.as_ref() {
@@ -454,7 +498,14 @@ impl PageLayout {
             _ => None,
         };
         let update = update.filter(|u| u.identity == identity);
-        let key_window = window.unwrap_or_else(|| update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window));
+        let host_text = match host {
+            Some(HostField::Text { edit, key_window, since, token, .. }) => Some((edit, *key_window, *since, *token)),
+            _ => None,
+        };
+        let key_window = host_text
+            .map(|(_, key_window, _, _)| key_window)
+            .or(window)
+            .unwrap_or_else(|| update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window));
         let holds = |edit: &TextEdit| edit.committed_text() == typed || edit.text() == typed;
         let source = update.map(|u| u.edit).filter(|edit| holds(edit));
         let shown = old.map(|f| &f.edit);
@@ -463,7 +514,9 @@ impl PageLayout {
             let dots = edit.committed_text();
             known.is_none() && dots.starts_with('•') && mask(&typed).is_ok_and(|mask| mask == dots)
         });
-        let mut edit = if let Some(edit) = known {
+        let mut edit = if let Some((host_edit, _, _, _)) = host_text {
+            if secure { host_edit.masked()? } else { host_edit.for_display() }
+        } else if let Some(edit) = known {
             if secure { edit.masked()? } else { edit.for_display() }
         } else if let Some(edit) = hidden {
             if secure { edit.for_display() } else { edit.unmasked(&typed) }
@@ -476,9 +529,16 @@ impl PageLayout {
         };
         let waiting = self.tokens.waiting.take_if(|(field, _)| *field == identity).map(|(_, token)| token);
         let held = old.filter(|old| old.edit.stands_as(&edit)).and_then(|old| old.token);
-        let token = match waiting.or(held) {
-            Some(token) => token_keys(session, instance)?.contains(&token).then_some(token),
-            None => None,
+        let token = if let Some((_, _, _, chosen)) = host_text {
+            match chosen {
+                Some(index) if self.has_tokens(session, instance) => token_keys(session, instance)?.get(index).copied(),
+                _ => None,
+            }
+        } else {
+            match waiting.or(held) {
+                Some(token) => token_keys(session, instance)?.contains(&token).then_some(token),
+                None => None,
+            }
         };
         if waiting.is_some() {
             edit.select(0, 0);
@@ -497,10 +557,14 @@ impl PageLayout {
         }
         self.field_hold.take_if(|(field, _)| *field != identity);
         let hold = self.field_hold.map(|(_, hold)| hold).unwrap_or_default();
-        let blink = match old {
-            Some(old) if old.key_window != key_window => Blink::new(time),
-            Some(old) if old.edit == edit && old.hold.pressed == hold.pressed => old.blink,
-            _ => Blink::new(hold.pressed.unwrap_or(time)),
+        let blink = if let Some((_, _, since, _)) = host_text {
+            Blink::new(since)
+        } else {
+            match old {
+                Some(old) if old.key_window != key_window => Blink::new(time),
+                Some(old) if old.edit == edit && old.hold.pressed == hold.pressed => old.blink,
+                _ => Blink::new(hold.pressed.unwrap_or(time)),
+            }
         };
         let string = |key| {
             props.iter().rev().find_map(|p| match p.value {
@@ -519,6 +583,7 @@ impl PageLayout {
             f.identity == identity
                 && f.edit == edit
                 && f.key_window == key_window
+                && f.blink == blink
                 && f.prefix == prefix
                 && f.caret == caret
                 && f.token == token
