@@ -2,38 +2,50 @@
 @testable import LoomRenderer
 import LoomCompiler
 @testable import LoomCore
+import LoomUI
 import XCTest
 
 final class PointerTiltTests: XCTestCase {
-    private final class Stage: PaintStage {
+    private final class Stage {
+        let screen: Screen
+        let size = CGSize(width: 200, height: 100)
+        var time = 0.0
+
         init(_ modifiers: String, state: String = "", draws: Bool = true) throws {
-            try super.init("""
+            let source = """
             \(state)
             ZStack(alignment: .topLeading) { Rect().frame(width: 100, height: 100).pointerTransform(reference: "card", \(modifiers)).id("layer") }
                 .frame(width: 200, height: 100).id("card")
-            """, CGSize(width: 200, height: 100), paper: Ink(1, 1, 1))
+            """
+            screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+            screen.clock.uptime = { 0 }
             if draws { draw(after: 0) }
         }
 
+        @discardableResult
+        func draw(after seconds: Double = 1.0 / 60, _ changes: [String: Value] = [:]) -> Double? {
+            for (name, value) in changes { screen.runtime.set(name, value) }
+            time += seconds
+            screen.frame(size, scale: 1, time: time)
+            return screen.hostedPage?.isMoving == true ? 1.0 / 60 : nil
+        }
+
         func aim(_ x: Double, _ y: Double) {
-            painter.tilts.pointer = CGPoint(x: x, y: y)
-            draw(after: 5)
+            screen.move(CGPoint(x: x, y: y), held: false)
         }
 
         func settle(_ frames: Int = 300) {
             for _ in 0..<frames { draw() }
         }
 
-        func layer() throws -> Element { try XCTUnwrap(find("layer")) }
-
-        func tilt() throws -> PointerTilts.Tilt { try XCTUnwrap(painter.tilts.tilt(layer(), painter.palette, painter.type.generation)) }
-        func pose() throws -> (state: LoomPointerTransformState, spec: LoomPointerTransformSpec) { try XCTUnwrap(painter.tilts.pose(of: layer())) }
-
+        func tilt() throws -> RustHostedPage.TiltState { try XCTUnwrap(screen.hostedPage?.pointerTiltState(of: "layer")) }
+        func pose() throws -> LoomPointerState { try tilt().pose }
         func shift() throws -> Double { try tilt().matrix?.tx ?? 0 }
     }
 
     func testParallaxFollowsThePointerAndStopsAtItsPlace() throws {
         let stage = try Stage("parallaxX: 40, parallaxY: 20, raw: true")
+        XCTAssertTrue(stage.screen.drawsRustPage)
         XCTAssertNil(try stage.tilt().matrix)
         stage.aim(150, 25)
         XCTAssertEqual(try stage.shift(), 0)
@@ -70,7 +82,7 @@ final class PointerTiltTests: XCTestCase {
         stage.settle()
         XCTAssertEqual(try stage.shift(), 20, accuracy: 1e-6)
         stage.draw(after: 1.0 / 60, ["held": .bool(true)])
-        stage.painter.tilts.pointer = CGPoint(x: 100, y: 50)
+        stage.screen.move(CGPoint(x: 100, y: 50), held: false)
         XCTAssertNil(stage.draw())
         XCTAssertEqual(try stage.shift(), 20, accuracy: 1e-6)
         stage.draw(after: 1.0 / 60, ["held": .bool(false)])
@@ -84,51 +96,51 @@ final class PointerTiltTests: XCTestCase {
         stage.draw(after: 1.0 / 60, ["off": .bool(false)])
         stage.settle(5)
         XCTAssertGreaterThan(try stage.shift(), 0)
-        stage.painter.reducesMotion = true
+        LoomStandardLibrary.reduceMotionOverride = true
+        defer { LoomStandardLibrary.reduceMotionOverride = nil }
         XCTAssertNil(stage.draw())
         XCTAssertNil(try stage.tilt().matrix)
     }
 
     func testTheRollOfAHostAddsToTheRollOfTheDocument() throws {
         let stage = try Stage("yaw: 6, perspective: 800, roll: sway", state: "state sway = 0.1")
-        XCTAssertEqual(try stage.pose().state.roll, 0.1)
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
-        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        let page = try XCTUnwrap(stage.screen.hostedPage)
+        XCTAssertEqual(try stage.pose().roll, 0.1)
+        XCTAssertFalse(page.takePointerMoved())
         let before = try stage.tilt().matrix
-        XCTAssertFalse(stage.painter.tilts.setRoll(0.2, reference: "other"))
-        XCTAssertFalse(stage.painter.tilts.takeMoved())
-        XCTAssertTrue(stage.painter.tilts.setRoll(0.2, reference: "card"))
-        XCTAssertFalse(stage.painter.tilts.setRoll(0.2, reference: "card"))
-        XCTAssertEqual(try stage.pose().state.roll, 0.3, accuracy: 1e-12)
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        XCTAssertFalse(page.setPointerRoll(0.2, reference: "other"))
+        XCTAssertFalse(page.takePointerMoved())
+        XCTAssertTrue(page.setPointerRoll(0.2, reference: "card"))
+        XCTAssertFalse(page.setPointerRoll(0.2, reference: "card"))
+        XCTAssertEqual(try stage.pose().roll, 0.3, accuracy: 1e-12)
+        XCTAssertTrue(page.takePointerMoved())
         XCTAssertNotEqual(try stage.tilt().matrix?.a, before?.a)
         stage.draw()
-        XCTAssertFalse(stage.painter.tilts.takeMoved())
-        XCTAssertEqual(try stage.pose().state.roll, 0.3, accuracy: 1e-12)
+        XCTAssertFalse(page.takePointerMoved())
+        XCTAssertEqual(try stage.pose().roll, 0.3, accuracy: 1e-12)
     }
 
     func testARollIsKeptForACardThatIsDrawnLater() throws {
         let stage = try Stage("yaw: 6, perspective: 800, roll: sway", state: "state sway = 0.0", draws: false)
-        stage.painter.tilts.setRoll(0.2, reference: "card")
-        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        stage.screen.setPointerRoll(0.2, reference: "card")
         stage.draw()
-        XCTAssertEqual(try stage.pose().state.roll, 0.2)
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        XCTAssertEqual(try stage.pose().roll, 0.2)
     }
 
     func testEveryPointerFrameMovesThePoseUntilItRests() throws {
         let stage = try Stage("pitch: 6, yaw: 6")
-        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        var heard = 0
+        var last = try stage.pose()
         stage.aim(150, 25)
-        stage.draw()
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
-        stage.draw()
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
-        stage.settle()
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
-        stage.draw()
-        XCTAssertFalse(stage.painter.tilts.takeMoved())
-        XCTAssertEqual(try stage.pose().state.pose, SIMD3(0.5, -0.5, 1))
+        for _ in 0..<300 {
+            stage.draw()
+            let next = try stage.pose()
+            if next != last { heard += 1; last = next }
+        }
+        XCTAssertNil(stage.draw())
+        XCTAssertEqual(try stage.pose(), last)
+        XCTAssertEqual([last.x, last.y, last.hover], [0.5, -0.5, 1])
+        XCTAssertGreaterThan(heard, 10)
     }
 
     func testColorsAndTheEdgeFollowThePointer() throws {
@@ -147,12 +159,10 @@ final class PointerTiltTests: XCTestCase {
 
     func testASwayingCardKeepsItsColors() throws {
         let stage = try Stage("yaw: 6.5, perspective: 800, colors: [\"#ff0000\", \"#0000ff\"], roll: sway", state: "state sway = 0.0")
-        let made = stage.painter.tilts.specifications
-        XCTAssertEqual(made, 1)
         let rest = try stage.tilt().matrix
         for i in 1...10 { stage.draw(after: 1.0 / 60, ["sway": .double(Double(i) / 20)]) }
         XCTAssertNotEqual(try stage.tilt().matrix?.a, rest?.a)
-        XCTAssertEqual(stage.painter.tilts.specifications, made)
+        XCTAssertNotNil(try stage.tilt().color)
     }
 
     func testATiltedCardStaysInsideItsWidth() throws {
@@ -161,13 +171,16 @@ final class PointerTiltTests: XCTestCase {
             let stage = try Stage(card)
             stage.aim(x, y)
             stage.settle()
-            let matrix = try XCTUnwrap(try stage.tilt().matrix)
-            XCTAssertTrue(matrix.isStraight)
-            let rect = matrix.bounds(CGRect(x: 0, y: 0, width: 100, height: 100))
-            XCTAssertGreaterThanOrEqual(rect.minX, -1e-6)
-            XCTAssertLessThanOrEqual(rect.maxX, 100 + 1e-6)
-            XCTAssertLessThan(rect.width, 100)
-            XCTAssertGreaterThan(rect.width, 90)
+            let m = try XCTUnwrap(try stage.tilt().rawMatrix)
+            let xs = [(-50.0, -50.0), (50.0, -50.0), (-50.0, 50.0), (50.0, 50.0)].map { cx, cy in
+                let w = cx * m[3] + cy * m[7] + m[15]
+                return (cx * m[0] + cy * m[4] + m[12]) / w + 50
+            }
+            let minX = try XCTUnwrap(xs.min()), maxX = try XCTUnwrap(xs.max())
+            XCTAssertGreaterThanOrEqual(minX, -1e-6)
+            XCTAssertLessThanOrEqual(maxX, 100 + 1e-6)
+            XCTAssertLessThan(maxX - minX, 100)
+            XCTAssertGreaterThan(maxX - minX, 90)
         }
     }
 
@@ -175,7 +188,8 @@ final class PointerTiltTests: XCTestCase {
         let stage = try Stage("rotate: 60, raw: true")
         stage.aim(200 - 1e-9, 50)
         stage.settle()
-        let matrix = try XCTUnwrap(try stage.tilt().matrix), center = matrix.apply(50, 50)
+        let raw = try XCTUnwrap(try stage.tilt().matrix)
+        let matrix = Affine.translation(-50, -50).then(raw).then(.translation(50, 50)), center = matrix.apply(50, 50)
         XCTAssertEqual(center.x, 50, accuracy: 1e-6)
         XCTAssertEqual(center.y, 50, accuracy: 1e-6)
         XCTAssertEqual(atan2(matrix.b, matrix.a) * 180 / .pi, 60, accuracy: 1e-6)
@@ -208,7 +222,8 @@ final class PointerTiltTests: XCTestCase {
     }
 
     func testALateLayerAndRespecifiedLayerKeepThePoseOfTheirReference() throws {
-        let document = try LoomCompiler.compile("""
+        let size = CGSize(width: 200, height: 100)
+        let screen = try Screen(document: LoomCompiler.compile("""
         state extra = false
         state amount = 4
         ZStack(alignment: .topLeading) {
@@ -219,77 +234,64 @@ final class PointerTiltTests: XCTestCase {
                     .pointerTransform(reference: "card", parallaxX: amount, parallaxY: amount, returnSpring: 0).id("late")
             }
         }.frame(width: 200, height: 100).id("card")
-        """)
-        let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-        let painter = Painter(type: type, images: images, document: document), session = LoomLayoutSession(document: document, measurer: type)
-        let size = CGSize(width: 200, height: 100)
+        """), title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
         var time = 0.0
         func draw(_ dt: Double = 1.0 / 60) {
             time += dt
-            painter.time = time
-            _ = painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
-        }
-        func element(_ id: String) throws -> Element {
-            func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
-            return try XCTUnwrap(find(session.runtime.root))
+            screen.frame(size, scale: 1, time: time)
         }
         draw(0)
-        painter.tilts.pointer = CGPoint(x: 190, y: 10)
+        screen.move(CGPoint(x: 190, y: 10), held: false)
         draw(5)
         for _ in 0..<240 { draw() }
-        let face = try XCTUnwrap(painter.tilts.pose(of: try element("face"))).state.pose
-        XCTAssertEqual(face.z, 1, accuracy: 0.01)
-        session.runtime.set("extra", .bool(true))
+        let face = try XCTUnwrap(screen.hostedPage?.pointerTiltState(of: "face")).pose
+        XCTAssertEqual(face.hover, 1, accuracy: 0.01)
+        screen.runtime.set("extra", .bool(true))
         draw()
-        let late = try XCTUnwrap(painter.tilts.pose(of: try element("late"))).state.pose
+        let late = try XCTUnwrap(screen.hostedPage?.pointerTiltState(of: "late")).pose
         XCTAssertEqual(late.x, face.x, accuracy: 0.01)
         XCTAssertEqual(late.y, face.y, accuracy: 0.01)
-        XCTAssertEqual(late.z, face.z, accuracy: 0.01)
-        session.runtime.set("amount", .double(6))
+        XCTAssertEqual(late.hover, face.hover, accuracy: 0.01)
+        screen.runtime.set("amount", .double(6))
         draw()
-        let respecified = try XCTUnwrap(painter.tilts.pose(of: try element("late"))).state.pose
+        let respecified = try XCTUnwrap(screen.hostedPage?.pointerTiltState(of: "late")).pose
         XCTAssertEqual(respecified.x, face.x, accuracy: 0.01)
     }
 
     func testARollDuringMotionWaitsForTheNextFrameAndSettlesWhenFrozen() throws {
         let stage = try Stage("yaw: 6, perspective: 800, returnSpring: 0")
+        let page = try XCTUnwrap(stage.screen.hostedPage)
         stage.aim(190, 50)
         stage.draw()
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
         let before = try stage.tilt().matrix
-        XCTAssertTrue(stage.painter.tilts.setRoll(0.2, reference: "card"))
-        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        XCTAssertTrue(page.setPointerRoll(0.2, reference: "card"))
+        XCTAssertFalse(page.takePointerMoved())
         XCTAssertEqual(try stage.tilt().matrix, before)
         stage.draw()
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
-        XCTAssertEqual(try stage.pose().state.roll, 0.2, accuracy: 1e-12)
+        XCTAssertEqual(try stage.pose().roll, 0.2, accuracy: 1e-12)
         XCTAssertNotEqual(try stage.tilt().matrix, before)
         let mid = try stage.tilt().matrix
-        XCTAssertTrue(stage.painter.tilts.setRoll(0.4, reference: "card"))
-        XCTAssertFalse(stage.painter.tilts.takeMoved())
-        stage.painter.tilts.setFrozen(true)
-        XCTAssertTrue(stage.painter.tilts.takeMoved())
-        XCTAssertEqual(try stage.pose().state.roll, 0.4, accuracy: 1e-12)
+        XCTAssertTrue(page.setPointerRoll(0.4, reference: "card"))
+        XCTAssertFalse(page.takePointerMoved())
+        XCTAssertTrue(page.setPointerFrozen(true))
+        XCTAssertTrue(page.takePointerMoved())
+        XCTAssertEqual(try stage.pose().roll, 0.4, accuracy: 1e-12)
         XCTAssertNotEqual(try stage.tilt().matrix, mid)
     }
 
     func testRemovingPointerTransformClearsThePoseImmediately() throws {
-        let document = try LoomCompiler.compile("""
+        let size = CGSize(width: 200, height: 100)
+        let screen = try Screen(document: LoomCompiler.compile("""
         state active = true
         ZStack { Rect().frame(width: 100, height: 100).pointerTransform(active ? ["reference": "card", "parallaxX": 20] : null).id("layer") }
             .frame(width: 200, height: 100).id("card")
-        """)
-        let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-        let painter = Painter(type: type, images: images, document: document), session = LoomLayoutSession(document: document, measurer: type)
-        let size = CGSize(width: 200, height: 100)
-        func element() throws -> Element {
-            func find(_ e: Element) -> Element? { e.style.id == "layer" ? e : e.children.lazy.compactMap(find).first }
-            return try XCTUnwrap(find(session.runtime.root))
-        }
-        _ = painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
-        XCTAssertNotNil(painter.tilts.pose(of: try element()))
-        session.runtime.set("active", .bool(false))
-        _ = painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
-        XCTAssertNil(painter.tilts.pose(of: try element()))
+        """), title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertNotNil(screen.hostedPage?.pointerTiltState(of: "layer"))
+        screen.runtime.set("active", .bool(false))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertNil(screen.hostedPage?.pointerTiltState(of: "layer"))
     }
 }

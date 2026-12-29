@@ -12,16 +12,31 @@ extension Screen {
 
     var tooltip: (text: String, at: CGPoint, palette: Palette)? {
         if let drag = painter.textDrag, drag.isActive { return (drag.label, placement.apply(drag.pointer), painter.palette) }
+        #if LOOM_PORTABLE && !os(Android)
+        if !isUnderMenu, drawsRustPage, let tip = hostedPage?.tooltip() { return (tip.text, placement.apply(tip.at), painter.palette) }
+        #endif
+        if !isUnderMenu, let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at), painter.palette) }
+        return underPointer.lazy.filter(isNested).compactMap(\.tooltip).first ?? nested.values.lazy.compactMap(\.tooltip).first
+    }
+
+    var hostOrChildTooltip: (text: String, at: CGPoint, palette: Palette)? {
+        if let drag = painter.textDrag, drag.isActive { return (drag.label, placement.apply(drag.pointer), painter.palette) }
         if !isUnderMenu, let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at), painter.palette) }
         return underPointer.lazy.filter(isNested).compactMap(\.tooltip).first ?? nested.values.lazy.compactMap(\.tooltip).first
     }
 
     func dismissTooltips() {
+        #if LOOM_PORTABLE && !os(Android)
+        hostedPage?.dismissTooltip()
+        #endif
         tooltips.dismiss()
         underPointer.forEach { $0.dismissTooltips() }
     }
 
     func hideTooltips() {
+        #if LOOM_PORTABLE && !os(Android)
+        hostedPage?.dismissTooltip()
+        #endif
         tooltips.dismiss()
         for child in nested.values { child.hideTooltips() }
     }
@@ -76,7 +91,12 @@ extension Screen {
         hover(child == nil ? p : nil, cause: nil, redraws: false)
     }
 
-    private var aimsTooltip: Bool { tooltips.isAimed || hoveredChild?.aimsTooltip == true }
+    private var aimsTooltip: Bool {
+        #if LOOM_PORTABLE && !os(Android)
+        if drawsRustPage, hostedPage?.aimsTooltip == true { return true }
+        #endif
+        return tooltips.isAimed || hoveredChild?.aimsTooltip == true
+    }
 
     var isUnderMenu: Bool {
         #if LOOM_PORTABLE
@@ -92,11 +112,13 @@ extension Screen {
         return parent.underPointer.prefix(place + 1).contains(where: \.aimsTooltip)
     }
 
-    var showsTooltip: Bool { !isTooltipTaken && painter.pressed == nil && gestures.drag?.active != true && painter.reorder?.drag.isActive != true && painter.textDrag?.isActive != true }
+    var keepsRustTooltip: Bool { !isTooltipTaken && parent?.pressedChild == nil && gestures.drag?.active != true && painter.reorder?.drag.isActive != true && painter.textDrag?.isActive != true }
+
+    var showsTooltip: Bool { keepsRustTooltip && painter.pressed == nil }
 
     func aimTooltip(at p: CGPoint?) {
         let point = RenderWindows.isActive && showsTooltip ? p : nil
-        let tip = point.flatMap { hit($0) { !$0.style.tooltip.isEmpty } }
+        let tip = drawsRustPage ? nil : point.flatMap { hit($0) { !$0.style.tooltip.isEmpty } }
         tooltips.aim(at: tip?.element ?? point.flatMap(hostTooltip), p)
         if pointerChangesPicture { loom_host_redraw() }
     }

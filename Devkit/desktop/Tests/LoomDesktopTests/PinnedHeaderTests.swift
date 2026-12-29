@@ -302,12 +302,19 @@ final class PinnedHeaderTests: XCTestCase {
     }
 
     func testAPinnedHeaderTiltsTowardThePointer() throws {
-        let screen = try open(Self.list(header: ".pointerTransform(parallaxX: 40, raw: true)"))
-        _ = paint(screen, at: 100)
+        let source = Self.page("""
+        if row.head { ZStack { Rect().fillWidth().fillHeight() }.fillWidth().frame(height: 30).pointerTransform(parallaxX: 40, raw: true).sticky().id("head-\\(row.id)") }
+        else { Rect().fillWidth().frame(height: 40).id("row-\\(row.id)") }
+        """)
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: Self.rows())
+        screen.clock.uptime = { 0 }
+        screen.frame(size, scale: 1, time: 0)
+        screen.change(0) { $0.root.scrollOffset.y = 100 }
+        screen.frame(size, scale: 1, time: 0)
         screen.move(CGPoint(x: 150, y: 15), held: false)
-        for frame in 1...300 { _ = paint(screen, at: 100, time: Double(frame) / 60) }
-        let painter = screen.painter, header = try XCTUnwrap(screen.runtime.lazyForEaches.first?.pinnedHeader?.row.layoutChildren.first)
-        XCTAssertEqual(try XCTUnwrap(painter.tilts.tilt(header, painter.palette, painter.type.generation)).matrix?.tx ?? 0, 20, accuracy: 1e-6)
+        for frame in 1...300 { screen.frame(size, scale: 1, time: Double(frame) / 60) }
+        XCTAssertTrue(screen.drawsRustPage)
+        XCTAssertEqual(try XCTUnwrap(screen.hostedPage?.pointerTiltState(of: "head-0")?.matrix?.tx), 20, accuracy: 1e-6)
     }
 
     func testAClickBeforeTheNextFrameUsesTheNewOffset() throws {

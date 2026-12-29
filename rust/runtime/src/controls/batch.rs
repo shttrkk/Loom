@@ -2960,10 +2960,20 @@ impl Controls {
         self.press.is_none() && self.drag.as_ref().is_none_or(|drag| !drag.active)
     }
 
+    pub(crate) fn hover_color(&self) -> Option<u32> {
+        self.hover_color
+    }
+
     pub(crate) fn look_again(&mut self, scene: &Scene<'_>, p: Point, time: f64) -> bool {
         let old = (self.hover_color, self.hover_content);
+        let old_tip = self.tips.as_ref().map(|t| (t.is_shown(), t.target(), t.next_due().unwrap_or(f64::INFINITY)));
         self.look(scene, p, true, time);
-        old != (self.hover_color, self.hover_content)
+        let tip_changed = matches!(
+            (old_tip, self.tips.as_ref().map(|t| (t.is_shown(), t.target(), t.next_due().unwrap_or(f64::INFINITY)))),
+            (Some((was_shown, was_target, was_due)), Some((shown, target, due)))
+                if was_shown != shown || (shown && was_target != target) || due < was_due
+        );
+        old != (self.hover_color, self.hover_content) || tip_changed
     }
 
     fn hover_targets(&mut self, scene: &Scene<'_>, p: Point, questions: u8) -> super::pointer::HoverTargets {
@@ -3034,7 +3044,7 @@ impl Controls {
                 point: h.local,
             })
         });
-        if let Some(tips) = &mut self.tips {
+        if asks_tips && let Some(tips) = &mut self.tips {
             let target = hits[6].map(|h| scene.targets[h.instance as usize].identity);
             tips.aim(target, Some(p), time);
         }

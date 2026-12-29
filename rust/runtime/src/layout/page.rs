@@ -1493,6 +1493,50 @@ impl PageLayout {
         changed
     }
 
+    pub fn set_pointer_roll(&mut self, reference: &str, roll: f64) -> bool {
+        let changed = self.tilts.set_roll(reference, roll);
+        self.worn += u64::from(changed);
+        changed
+    }
+
+    pub fn set_pointer_frozen(&mut self, frozen: bool) -> bool {
+        let changed = self.tilts.set_frozen(frozen);
+        self.worn += u64::from(changed);
+        changed
+    }
+
+    pub fn set_pointer_suspended(&mut self, suspended: bool) -> bool {
+        let changed = self.tilts.set_suspended(suspended);
+        self.worn += u64::from(changed);
+        changed
+    }
+
+    pub fn reset_pointer_transforms(&mut self) -> bool {
+        let changed = self.tilts.reset();
+        self.worn += u64::from(changed);
+        changed
+    }
+
+    pub fn take_pointer_moved(&mut self) -> bool {
+        self.tilts.take_moved()
+    }
+
+    pub fn pointer_tilt_flags(&self) -> u8 {
+        u8::from(!self.tilts.is_empty())
+            | (u8::from(self.tilts.is_frozen()) << 1)
+            | (u8::from(self.tilts.is_suspended()) << 2)
+            | (u8::from(self.tilts.is_running()) << 3)
+    }
+
+    pub fn pointer_tilt_state(&self, e: u32) -> Option<crate::display::pointer_tilt::TiltState> {
+        let fx = self.effects.get(&e)?;
+        let tilt = fx.tilt()?;
+        let own = self.layout.tree.n(e).frame;
+        let layer = self.layer(e, own);
+        let unit = fx.anchor.map_or([0.5; 2], |a| a.unit(self.layout.tree.n(e).has(bit::RTL)));
+        self.tilts.state(e, tilt, [layer.width, layer.height], self.layout.scale.max(1.), unit, &self.theme)
+    }
+
     pub(crate) fn content_print(&self, e: u32) -> u64 {
         self.bound[e as usize].content
     }

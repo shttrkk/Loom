@@ -487,45 +487,79 @@ extension Screen: LoomViewSurface {
         return leavingOutProtected { picture(of: root, in: area, over: hostingView.flatMap { Ink($0.shownColor) }, scale: scale) }
     }
 
-    public func pointerState(of element: Element) -> LoomPointerState? { painter.tilts.pose(of: element).map { LoomPointerState($0.state, spec: $0.spec) } }
+    public func pointerState(of element: Element) -> LoomPointerState? {
+        #if LOOM_PORTABLE && !os(Android)
+        hostedPage?.pointerTiltState(of: element.style.id)?.pose
+        #else
+        nil
+        #endif
+    }
     private func requestTiltFrame() {
         awaitsFrame = true
         loom_host_redraw()
     }
 
     public func setPointerRoll(_ roll: Double, reference: String) {
-        guard painter.tilts.setRoll(roll, reference: reference) else { return }
+        let clamped = roll.isFinite ? min(.pi, max(-.pi, roll)) : 0
+        if clamped == 0 { tiltRolls.removeValue(forKey: reference) } else { tiltRolls[reference] = clamped }
+        #if LOOM_PORTABLE && !os(Android)
+        guard hostedPage?.setPointerRoll(roll, reference: reference) == true else { return }
         tiltsMoved()
         requestTiltFrame()
+        #endif
     }
 
     public var freezesPointerTransforms: Bool {
-        get { painter.tilts.isFrozen }
+        get {
+            #if LOOM_PORTABLE && !os(Android)
+            if let page = hostedPage { return page.pointerTiltFlags() & 2 != 0 }
+            #endif
+            return tiltFrozen
+        }
         set {
-            guard painter.tilts.isFrozen != newValue else { return }
-            painter.tilts.setFrozen(newValue)
-            let changed = painter.tilts.takeMoved()
+            guard freezesPointerTransforms != newValue else { return }
+            tiltFrozen = newValue
+            #if LOOM_PORTABLE && !os(Android)
+            guard let page = hostedPage else { return }
+            _ = page.setPointerFrozen(newValue)
+            let changed = page.takePointerMoved()
             if changed { hostingView?.pointerPosesChanged() }
-            if changed || (!newValue && painter.tilts.isRunning) { requestTiltFrame() }
+            if changed || (!newValue && page.pointerTiltFlags() & 8 != 0) { requestTiltFrame() }
+            #endif
         }
     }
 
     public var suspendsPointerTransforms: Bool {
-        get { painter.tilts.isSuspended }
+        get {
+            #if LOOM_PORTABLE && !os(Android)
+            if let page = hostedPage { return page.pointerTiltFlags() & 4 != 0 }
+            #endif
+            return tiltSuspended
+        }
         set {
-            guard painter.tilts.isSuspended != newValue else { return }
-            painter.tilts.setSuspended(newValue)
-            if newValue, painter.tilts.isRunning { requestTiltFrame() }
+            guard suspendsPointerTransforms != newValue else { return }
+            tiltSuspended = newValue
+            #if LOOM_PORTABLE && !os(Android)
+            guard let page = hostedPage else { return }
+            _ = page.setPointerSuspended(newValue)
+            if newValue, page.pointerTiltFlags() & 8 != 0 { requestTiltFrame() }
+            #endif
         }
     }
 
     public func resetPointerTransforms() {
-        guard painter.tilts.reset() else { return }
+        #if LOOM_PORTABLE && !os(Android)
+        guard hostedPage?.resetPointerTransforms() == true else { return }
         tiltsMoved()
         requestTiltFrame()
+        #endif
     }
 
-    func tiltsMoved() { if painter.tilts.takeMoved() { hostingView?.pointerPosesChanged() } }
+    func tiltsMoved() {
+        #if LOOM_PORTABLE && !os(Android)
+        if hostedPage?.takePointerMoved() == true { hostingView?.pointerPosesChanged() }
+        #endif
+    }
     public func isLifted(_ element: Element) -> Bool { (painter.flights ?? top.flights)?.holdsBack(element) == true }
 
     private func view(_ rect: CGRect, of element: Element) -> CGRect {

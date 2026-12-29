@@ -76,6 +76,10 @@ impl TooltipState {
         self.target.is_some()
     }
 
+    pub fn target(&self) -> Option<InstanceId> {
+        self.target
+    }
+
     pub fn next_due(&self) -> Option<f64> {
         self.due
     }

@@ -6082,6 +6082,7 @@ final class DesktopStageTests: LayerWindowTestCase {
                 XCTAssertNil(screen.painter.paced, line: line)
                 XCTAssertNil(screen.clock.next, line: line)
                 XCTAssertFalse(screen.awaitsFrame, line: line)
+                XCTAssertFalse(screen.hostedPage?.isMoving == true, line: line)
             }
             XCTAssertFalse(LoomHostMotion.isRunning, line: line)
         }
@@ -6089,7 +6090,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         rests()
         mouse(0, 250, 125, 0, 0, 0)
         draw(after: 1.0 / 60)
-        XCTAssertNotNil(card.painter.wake)
+        XCTAssertTrue(card.hostedPage?.isMoving == true)
         for _ in 0..<300 { draw(after: 1.0 / 60) }
         rests()
         let last = heard
@@ -6121,7 +6122,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertGreaterThan(held.x, 0)
         view.freezesPointerTransforms = true
         draw(after: 1.0 / 60)
-        XCTAssertNil(card.painter.wake)
+        XCTAssertFalse(card.hostedPage?.isMoving == true)
         mouse(0, 110, 190, 0, 0, 0)
         XCTAssertFalse(card.awaitsFrame)
         for _ in 0..<60 { draw(after: 1.0 / 60) }
@@ -6137,7 +6138,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(card.awaitsFrame)
         for _ in 0..<300 { draw(after: 1.0 / 60) }
         XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
-        XCTAssertNil(card.painter.wake)
+        XCTAssertFalse(card.hostedPage?.isMoving == true)
         mouse(0, 290, 110, 0, 0, 0)
         XCTAssertFalse(card.awaitsFrame)
         for _ in 0..<60 { draw(after: 1.0 / 60) }

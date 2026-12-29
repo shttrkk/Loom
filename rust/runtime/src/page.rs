@@ -2793,6 +2793,66 @@ impl<'doc> Page<'doc> {
         }
     }
 
+    pub fn dismiss_tooltip(&mut self) {
+        if let Some(tips) = self.interaction.as_mut().and_then(|state| state.controls.tips.as_mut()) {
+            tips.dismiss();
+        }
+    }
+
+    pub fn is_tooltip_aimed(&self) -> bool {
+        self.tips().is_some_and(|tips| tips.is_aimed())
+    }
+
+    pub fn set_pointer_roll(&mut self, reference: &str, roll: f64) -> bool {
+        let changed = self.layout.set_pointer_roll(reference, roll);
+        if changed {
+            self.host_changed = true;
+            self.layout.redraw();
+        }
+        changed
+    }
+
+    pub fn set_pointer_frozen(&mut self, frozen: bool) -> bool {
+        let changed = self.layout.set_pointer_frozen(frozen);
+        if changed {
+            self.host_changed = true;
+            self.layout.redraw();
+        }
+        changed
+    }
+
+    pub fn set_pointer_suspended(&mut self, suspended: bool) -> bool {
+        let changed = self.layout.set_pointer_suspended(suspended);
+        if changed {
+            self.host_changed = true;
+            self.layout.redraw();
+        }
+        changed
+    }
+
+    pub fn reset_pointer_transforms(&mut self) -> bool {
+        let changed = self.layout.reset_pointer_transforms();
+        if changed {
+            self.host_changed = true;
+            self.layout.redraw();
+        }
+        changed
+    }
+
+    pub fn take_pointer_moved(&mut self) -> bool {
+        self.layout.take_pointer_moved()
+    }
+
+    pub fn pointer_tilt_flags(&self) -> u8 {
+        self.layout.pointer_tilt_flags()
+    }
+
+    pub fn pointer_tilt_state(&mut self, name: &str) -> Option<crate::display::pointer_tilt::TiltState> {
+        let at = self.named_instance(name)?;
+        let e = self.layout.element(at as usize)?;
+        self.layout.pointer_tilt_state(e)
+    }
+
     pub fn edit_offer(
         &self,
         field: crate::identity::InstanceId,
@@ -2827,6 +2887,24 @@ impl<'doc> Page<'doc> {
         &mut self.interaction.get_or_insert_with(Box::default).edit_menus
     }
 
+    pub fn hover_color_tooltip(&self) -> Option<&str> {
+        let state = self.interaction.as_ref()?;
+        let at = state.controls.hover_color()?;
+        let target = state.view.targets().get(at as usize)?;
+        Some(state.view.tooltip_for_identity(target.identity).map_or("", |(text, _)| text))
+    }
+
+    pub fn look_only(&mut self, point: Point, now: f64) -> Result<bool> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let changed = state.controls.look_again(&scene, point, now);
+        if changed {
+            self.layout.redraw();
+        }
+        Ok(changed)
+    }
+
     pub fn tooltip(&self) -> Option<crate::controls::tooltip::ShownTooltip<'_>> {
         let view = &self.interaction.as_ref()?.view;
         self.tips()?.current(|id| view.tooltip_for_identity(id).map(|(text, _)| text))
@@ -2836,21 +2914,23 @@ impl<'doc> Page<'doc> {
         self.interaction.as_ref()?.controls.tips.as_ref()
     }
 
-    fn follow_tooltip(&mut self, now: f64) -> Result<()> {
+    fn follow_tooltip(&mut self, now: f64) -> Result<bool> {
         if !self.tips().and_then(|tips| tips.next_due()).is_some_and(|due| now >= due) {
-            return Ok(());
+            return Ok(false);
         }
         self.sync_controls()?;
         if let Some(state) = &mut self.interaction
             && let Some(tips) = &mut state.controls.tips
         {
+            let was = tips.is_shown();
             tips.advance(now);
+            return Ok(was != tips.is_shown());
         }
-        Ok(())
+        Ok(false)
     }
 
     fn places(&self) -> [u64; 2] {
-        [self.session.revision(), self.layout.layout.tree.shape()]
+        [self.session.revision(), self.layout.layout.tree.shape() ^ self.layout.layout.tree.scroll_print().rotate_left(13)]
     }
 
     fn follow_places(&mut self) -> Result<()> {
@@ -4115,6 +4195,7 @@ impl<'doc> Page<'doc> {
             let before = self.session.revision();
             let bars = interaction.controls.bars;
             let previous_focus = interaction.controls.focus;
+            let tip_before = interaction.controls.tips.as_ref().map(|t| (t.is_shown(), t.target(), t.next_due().unwrap_or(f64::INFINITY)));
             let changed = self.session.project(|session| {
                 interaction.view.reduces_motion = surface.reduces_motion;
                 interaction.controls.reduces_motion = surface.reduces_motion;
@@ -4137,11 +4218,23 @@ impl<'doc> Page<'doc> {
                 self.follows_pointer = changes.iter().any(|change| matches!(change, Change::Drag { report, .. } if !report.ended));
                 let mut changed = interaction.view.row_dirty || before != session.revision();
                 for input in inputs {
-                    if let crate::controls::batch::Input::Hover { point, .. } = input.event {
-                        changed |= self.layout.point_at(Some([point.x, point.y]));
+                    match input.event {
+                        crate::controls::batch::Input::Hover { point, .. } => {
+                            changed |= self.layout.point_at(Some([point.x, point.y]));
+                        }
+                        crate::controls::batch::Input::LeaveLook | crate::controls::batch::Input::LeaveHover(_) => {
+                            changed |= self.layout.point_at(None);
+                        }
+                        _ => {}
                     }
                 }
                 let mut redraws = stays;
+                let tip_after = interaction.controls.tips.as_ref().map(|t| (t.is_shown(), t.target(), t.next_due().unwrap_or(f64::INFINITY)));
+                if let (Some((was_shown, was_target, was_due)), Some((shown, target, due))) = (tip_before, tip_after)
+                    && (was_shown != shown || (shown && was_target != target) || due < was_due)
+                {
+                    redraws = true;
+                }
                 let mut chosen = Vec::new();
                 let mut picked_values: Vec<(u32, String)> = Vec::new();
                 for &change in changes {
@@ -4360,7 +4453,7 @@ impl<'doc> Page<'doc> {
     ) -> Result<()> {
         surface.validate()?;
         self.sample_motion(surface.now);
-        self.follow_tooltip(surface.now)?;
+        let tip_changed = self.follow_tooltip(surface.now)?;
         if let Some(state) = &mut self.interaction {
             if surface.viewport != self.surface.viewport {
                 state.edit_menus.resize(surface.viewport);
@@ -4383,6 +4476,7 @@ impl<'doc> Page<'doc> {
         }
         self.pager_turns.clear();
         let mut changed = std::mem::take(&mut self.host_changed)
+            || tip_changed
             || scene_frame
             || prior != self.session.revision()
             || self.display.drawing().is_some_and(|scene| {

@@ -6,50 +6,36 @@ import LoomUI
 
 final class Tooltips {
     static let delay = 1.0
-    static let duration = 10.0
 
     private let clock: Clock
     private weak var target: AnyObject?
-    private(set) var pointer: CGPoint?
-    private var point: CGPoint?
-    private var cancel: (() -> Void)?
-    private(set) var shown = false
-    private var isOver = true
+    private var point: CGPoint?, cancel: (() -> Void)?, shown = false
     var isAimed: Bool { target != nil }
 
     init(_ clock: Clock) { self.clock = clock }
 
     func aim(at target: AnyObject?, _ p: CGPoint?) {
-        let rests = p == pointer
-        pointer = p
-        if target != nil, target === self.target, rests || shown || cancel == nil { return }
-        point = p
+        if target != nil, target === self.target, p == point || shown || cancel == nil { return }
         let ready = shown
         dismiss()
-        self.target = target
+        (self.target, point) = (target, p)
         guard target != nil else { return }
         if ready { return show() }
         cancel = clock.schedule(Self.delay) { [weak self] in self?.show() }
     }
 
-    func follow(_ local: (CGPoint, Element) -> CGPoint?) {
-        guard shown, let pointer, let element = target as? Element else { return }
-        isOver = local(pointer, element).map(CGRect(origin: .zero, size: element.frame.size).contains) == true
-    }
-
     func dismiss() {
         cancel?()
-        cancel = nil
-        shown = false
+        (cancel, shown) = (nil, false)
     }
 
     private func show() {
-        (shown, isOver) = (true, true)
-        cancel = clock.schedule(Self.duration) { [weak self] in self?.dismiss() }
+        shown = true
+        cancel = clock.schedule(10) { [weak self] in self?.dismiss() }
     }
 
     func current(in root: Element) -> (text: String, at: CGPoint)? {
-        guard shown, isOver, let point else { return nil }
+        guard shown, let point else { return nil }
         #if LOOM_PORTABLE
         if let tooltip = target as? LoomHostTooltips { return Optional(tooltip.text()).flatMap { $0.isEmpty ? nil : ($0, point) } }
         #endif

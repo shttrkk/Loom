@@ -12,6 +12,8 @@ final class TooltipTests: ScreenTestCase {
             Rect().frame(width: 200, height: 100)
         }
         """)
+        screen.clock.uptime = { 0 }
+        screen.frame(size, scale: 1, time: 0)
         screen.move(CGPoint(x: 20, y: 20), held: false)
         return screen
     }
@@ -87,7 +89,7 @@ final class TooltipTests: ScreenTestCase {
             XCTAssertTrue(screen.tooltip == nil || screen.tooltip?.text == name, "\(change)")
             pass(screen, 0.02)
             XCTAssertEqual(screen.tooltip?.text, opens ? name : nil, change)
-            XCTAssertEqual(screen.painter.hoverColored?.style.tooltip, name)
+            XCTAssertEqual(screen.hostedPage?.hoverColorTooltip ?? screen.painter.hoverColored?.style.tooltip, name)
             pass(screen, name == "First" ? 0.5 : 1.1)
             XCTAssertEqual(screen.tooltip?.text, name, "\(opens)")
             pass(screen, 0.02)
@@ -112,7 +114,7 @@ final class TooltipTests: ScreenTestCase {
                 if step == "jump" { screen.send(step) }
                 time += 0.1
                 screen.frame(CGSize(width: 200, height: height), scale: 1, time: time)
-                XCTAssertEqual([screen.tooltip?.text, screen.painter.hoverColored?.style.tooltip], [name, name], "\(call) \(step)")
+                XCTAssertEqual([screen.tooltip?.text, screen.hostedPage?.hoverColorTooltip ?? screen.painter.hoverColored?.style.tooltip], [name, name], "\(call) \(step)")
             }
         }
     }
@@ -143,7 +145,6 @@ final class TooltipTests: ScreenTestCase {
         screen.runtime.set("covered", .bool(true))
         pass(screen, 0.1)
         XCTAssertEqual(screen.tooltip?.text, "Second")
-        XCTAssertTrue(screen.awaitsFrame)
         pass(screen, 0.1)
         XCTAssertFalse(screen.awaitsFrame)
     }

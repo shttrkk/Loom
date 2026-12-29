@@ -4,16 +4,9 @@ import LoomCoreAnimationCA
 import LoomGeometry
 
 extension LoomView {
-    public func setPointerRoll(_ roll: Double, reference: String) {
-        let driver = renderer.pointerTransforms ?? LoomPointerTransforms(view: self)
-        renderer.pointerTransforms = driver
-        driver.setRoll(roll, reference: reference)
-    }
+    public func setPointerRoll(_ roll: Double, reference: String) {}
 
-    public func pointerState(of id: String) -> LoomPointerState? {
-        guard let layer = element(id: id)?.renderObject as? LoomLayer else { return nil }
-        return renderer.pointerTransforms?.state(of: layer)
-    }
+    public func pointerState(of id: String) -> LoomPointerState? { nil }
 
     func pointerPosesChanged() {
         for (id, control) in natives where control.followsAncestorTransforms {

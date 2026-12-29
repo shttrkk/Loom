@@ -120,7 +120,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var scrolls: [ObjectIdentifier: Element] = [:]
     var rigidListRows = false
     var textSystem: TextSystem?
-    var pointerTransforms: LoomPointerTransforms?
     var scrollerInsets = NSEdgeInsets()
     weak var hoverTarget: Element?, pressTarget: Element?, hoverBackground: Element?
     private(set) lazy var statefulTargets = NSHashTable<Element>.weakObjects()

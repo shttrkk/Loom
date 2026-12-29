@@ -37,7 +37,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     var isAwake = true
     private var landing: [ElementLink] = [], skipsEntrances = false, pulsed: [(row: ElementLink, start: Double)] = []
     private var concealed: [ElementLink] = [], hasAirborne = false, concealsAgain = false, holds: [(element: ElementLink?, at: Double)] = []
-    private var heldPagers: [ObjectIdentifier: Bool] = [:], pagerStepped = false
+    private var heldPagers: [ObjectIdentifier: Bool] = [:], pagerStepped = false, keepsTooltip = false
     private var pinTable: (scroll: Int, table: (LoomPinRows, [CGFloat]))?
     private var pins: [UInt64: Element] = [:], pinEntriesRead: [LoomRowPinEntry]?
     final class RowGhost {
@@ -59,6 +59,98 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     var scrollOffset: CGPoint? { scrolls.first?.offset }
 
     var handle: UInt64? { page?.id }
+
+    struct TiltState {
+        let pose: LoomPointerState
+        let argument: SIMD4<Float>
+        let visible: Bool
+        let rawMatrix: [Double]?
+        let matrix: Affine?
+        let color: Ink?
+    }
+
+    func tooltip() -> (text: String, at: CGPoint)? {
+        guard var r = observe([.string("tooltip"), .string("current")]), r.byte() == 1, r.byte() != nil,
+              let text = r.text(), let x = r.double(), let y = r.double() else { return nil }
+        return (text, CGPoint(x: x, y: y))
+    }
+
+    var aimsTooltip: Bool {
+        guard var r = observe([.string("tooltip"), .string("current")]), r.byte() != nil, let aimed = r.byte() else { return false }
+        return aimed != 0
+    }
+
+    var hoverColorTooltip: String? {
+        guard var r = observe([.string("tooltip"), .string("hover")]), r.byte() == 1 else { return nil }
+        return r.text()
+    }
+
+    func lookOnly(at p: CGPoint, time: Double) -> Bool {
+        let changed = observe([.string("tooltip"), .string("look"), .double(Double(p.x)), .double(Double(p.y)), .double(time)])?.firstFlag == true
+        if changed { session?.dirty = true; _ = readMotion() }
+        return changed
+    }
+
+    func setKeepsTooltip(_ on: Bool) {
+        guard keepsTooltip != on else { return }
+        keepsTooltip = on
+        _ = observe([.string("tooltip"), .string("keep"), .bool(on)])
+    }
+
+    func dismissTooltip() { _ = observe([.string("tooltip"), .string("dismiss")]) }
+
+    func pointerTiltFlags() -> UInt8 { var r = observe([.string("pointerTilt"), .string("flags")]); return r?.byte() ?? 0 }
+
+    func setPointerRoll(_ roll: Double, reference: String) -> Bool {
+        let changed = observe([.string("pointerTilt"), .string("roll"), .string(reference), .double(roll)])?.firstFlag == true
+        if changed { session?.dirty = true; _ = readMotion() }
+        return changed
+    }
+
+    func setPointerFrozen(_ frozen: Bool) -> Bool {
+        let changed = observe([.string("pointerTilt"), .string("frozen"), .bool(frozen)])?.firstFlag == true
+        if changed { session?.dirty = true; _ = readMotion() }
+        return changed
+    }
+
+    func setPointerSuspended(_ suspended: Bool) -> Bool {
+        let changed = observe([.string("pointerTilt"), .string("suspended"), .bool(suspended)])?.firstFlag == true
+        if changed { session?.dirty = true; _ = readMotion() }
+        return changed
+    }
+
+    func resetPointerTransforms() -> Bool {
+        let changed = observe([.string("pointerTilt"), .string("reset")])?.firstFlag == true
+        if changed { session?.dirty = true; _ = readMotion() }
+        return changed
+    }
+
+    func takePointerMoved() -> Bool { observe([.string("pointerTilt"), .string("moved")])?.firstFlag == true }
+
+    func pointerTiltState(of id: String) -> TiltState? {
+        guard !id.isEmpty, var r = observe([.string("pointerTilt"), .string("state"), .string(id)]), r.byte() == 1,
+              let x = r.double(), let y = r.double(), let hover = r.double(),
+              let roll = r.double(), let pitch = r.double(), let yaw = r.double(),
+              let ax = r.double(), let ay = r.double(), let az = r.double(), let aw = r.double(),
+              let visible = r.byte(), let hasMatrix = r.byte() else { return nil }
+        var raw: [Double]?
+        var matrix: Affine?
+        if hasMatrix == 1 {
+            var m: [Double] = []
+            for _ in 0..<16 { guard let v = r.double() else { return nil }; m.append(v) }
+            raw = m
+            matrix = Affine(a: m[0], b: m[1], c: m[4], d: m[5], tx: m[12], ty: m[13])
+        }
+        guard let hasColor = r.byte() else { return nil }
+        var color: Ink?
+        if hasColor == 1 {
+            guard let cr = r.double(), let cg = r.double(), let cb = r.double(), let ca = r.double() else { return nil }
+            color = Ink(cr, cg, cb, ca)
+        }
+        return TiltState(pose: LoomPointerState(x: x * hover, y: y * hover, hover: hover, roll: roll, pitch: pitch, yaw: yaw),
+                         argument: SIMD4(Float(ax), Float(ay), Float(az), Float(aw)),
+                         visible: visible != 0, rawMatrix: raw, matrix: matrix, color: color)
+    }
 
     func takesDrops() -> Bool { observe([.string("takesDrops")])?.firstFlag == true }
 
@@ -516,6 +608,13 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         session = active
         guard page != nil else { reason = reason ?? "open refused"; return false }
         if rowRules != RowRules() { sendRowRules() }
+        keepsTooltip = false
+        setKeepsTooltip((runtime.delegate as? Screen)?.keepsRustTooltip ?? true)
+        if let screen = runtime.delegate as? Screen {
+            for (reference, roll) in screen.tiltRolls { _ = observe([.string("pointerTilt"), .string("roll"), .string(reference), .double(roll)]) }
+            if screen.tiltFrozen { _ = observe([.string("pointerTilt"), .string("frozen"), .bool(true)]) }
+            if screen.tiltSuspended { _ = observe([.string("pointerTilt"), .string("suspended"), .bool(true)]) }
+        }
         return readMotion()
     }
 
@@ -908,7 +1007,7 @@ extension Screen {
         if painter.isStage { return "stage" }
         if reorder != nil, hostedPage?.hasRow != true || painter.art != nil && document.nodes.contains(where: { $0.kind == .image }) { return "rows are dragged" }
         if painter.swipes.tracks, hostedPage?.shows(runtime, theme, themeIdentity) != true { return "scrolling" }
-        if !scrollActions.isIdle && !runtime.hasGeometryBindings || wheelRoll != nil || hostedPage == nil && (elasticEdge != nil || painter.scrolled.map { indicator($0.element) > 0 } == true) { return "scrolling" }
+        if hostedPage == nil && !scrollActions.isIdle && !runtime.hasGeometryBindings || wheelRoll != nil || hostedPage == nil && (elasticEdge != nil || painter.scrolled.map { indicator($0.element) > 0 } == true) { return "scrolling" }
         if !slides.isEmpty || hostedPage == nil && painter.strips.contains(where: { $0.element?.revealAnimationFrom.isNaN == false }) { return "pages turn" }
         if !nested.isEmpty { return "child page" }
         if runtime.pageResourceLists == nil { return "prepared rows" }

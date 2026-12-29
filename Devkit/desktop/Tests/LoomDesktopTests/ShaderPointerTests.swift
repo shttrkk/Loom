@@ -15,22 +15,27 @@ final class ShaderPointerTests: XCTestCase {
     \"\"\"
     """
 
-    private final class Stage: PaintStage {
+    private final class Stage {
+        let screen: Screen
+        let size = CGSize(width: 100, height: 100)
+        var time = 0.0
 
         init(_ modifiers: String, state: String = "") throws {
             let source = "\(ShaderPointerTests.shaders)\n\(state)\nZStack { MetalView(\"light\", args: [0, 0]).frame(width: 40, height: 40).pointerTransform(reference: \"card\", shaderArgument: 1\(modifiers)).id(\"layer\") }.frame(width: 100, height: 100).id(\"card\")"
-            try super.init(source, CGSize(width: 100, height: 100), paper: .clear, trust: .app)
-            painter.trusted = true
+            screen = try Screen(document: LoomCompiler.compile(source, trust: .app), title: "", size: size, state: [:], trust: .app)
+            screen.clock.uptime = { 0 }
             draw()
         }
 
         @discardableResult
         func draw(_ changes: [String: Value] = [:]) -> Double? {
+            for (name, value) in changes { screen.runtime.set(name, value) }
             time += 1.0 / 60
-            return frame(time, changes)
+            screen.frame(size, scale: 1, time: time)
+            return screen.hostedPage?.isMoving == true ? 1.0 / 60 : nil
         }
 
-        func aim(_ x: Double, _ y: Double) { painter.tilts.pointer = CGPoint(x: x, y: y) }
+        func aim(_ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: false) }
 
         func settle() -> Int {
             var frames = 0
@@ -39,9 +44,7 @@ final class ShaderPointerTests: XCTestCase {
         }
 
         func light() throws -> SIMD4<Float> {
-            var arguments = ShaderArguments([], painter.palette)
-            painter.tilts.aim(&arguments, of: try XCTUnwrap(find("layer")))
-            return arguments.values[1]
+            try XCTUnwrap(screen.hostedPage?.pointerTiltState(of: "layer")).argument
         }
     }
 
@@ -78,7 +81,8 @@ final class ShaderPointerTests: XCTestCase {
         stage.draw(["off": .bool(false)])
         _ = stage.settle()
         XCTAssertEqual(try stage.light(), SIMD4(-0.5, -0.5, 1, 0.25))
-        stage.painter.reducesMotion = true
+        LoomStandardLibrary.reduceMotionOverride = true
+        defer { LoomStandardLibrary.reduceMotionOverride = nil }
         XCTAssertNil(stage.draw())
         XCTAssertEqual(try stage.light(), SIMD4(0, 0, 0, 0.25))
     }

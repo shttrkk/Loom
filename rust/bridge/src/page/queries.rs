@@ -1769,6 +1769,78 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.string(&region.text)?;
             }
         }
+        [Input::Text("tooltip"), Input::Text("keep"), Input::Bool(on)] => {
+            page.set_keeps_tooltip(on);
+            w.byte(1)?;
+        }
+        [Input::Text("tooltip"), Input::Text("dismiss")] => {
+            page.dismiss_tooltip();
+            w.byte(1)?;
+        }
+        [Input::Text("tooltip"), Input::Text("hover")] => {
+            if let Some(tip) = page.hover_color_tooltip() {
+                w.byte(1)?;
+                w.string(tip)?;
+            } else {
+                w.byte(0)?;
+            }
+        }
+        [Input::Text("tooltip"), Input::Text("look"), x, y, now] => {
+            let changed = page.look_only(Point { x: number(x)?, y: number(y)? }, number(now)?).ok()?;
+            w.byte(u8::from(changed))?;
+        }
+        [Input::Text("tooltip"), Input::Text("current")] => {
+            let aimed = page.is_tooltip_aimed();
+            if let Some(tip) = page.tooltip() {
+                w.byte(1)?;
+                w.byte(u8::from(aimed))?;
+                w.string(tip.text)?;
+                w.floats(&[tip.at.x, tip.at.y])?;
+            } else {
+                w.byte(0)?;
+                w.byte(u8::from(aimed))?;
+            }
+        }
+        [Input::Text("pointerTilt"), Input::Text("flags")] => {
+            w.byte(page.pointer_tilt_flags())?;
+        }
+        [Input::Text("pointerTilt"), Input::Text("roll"), Input::Text(reference), roll] => {
+            w.byte(u8::from(page.set_pointer_roll(reference, number(roll)?)))?;
+        }
+        [Input::Text("pointerTilt"), Input::Text("frozen"), Input::Bool(on)] => {
+            w.byte(u8::from(page.set_pointer_frozen(on)))?;
+        }
+        [Input::Text("pointerTilt"), Input::Text("suspended"), Input::Bool(on)] => {
+            w.byte(u8::from(page.set_pointer_suspended(on)))?;
+        }
+        [Input::Text("pointerTilt"), Input::Text("reset")] => {
+            w.byte(u8::from(page.reset_pointer_transforms()))?;
+        }
+        [Input::Text("pointerTilt"), Input::Text("moved")] => {
+            w.byte(u8::from(page.take_pointer_moved()))?;
+        }
+        [Input::Text("pointerTilt"), Input::Text("state"), Input::Text(name)] => {
+            if let Some(state) = page.pointer_tilt_state(name) {
+                w.byte(1)?;
+                w.floats(&[state.x, state.y, state.hover, state.roll, state.pitch, state.yaw])?;
+                w.floats(&state.argument.map(f64::from))?;
+                w.byte(u8::from(state.visible))?;
+                if let Some(m) = state.matrix {
+                    w.byte(1)?;
+                    w.floats(&m)?;
+                } else {
+                    w.byte(0)?;
+                }
+                if let Some(c) = state.color {
+                    w.byte(1)?;
+                    w.floats(&c)?;
+                } else {
+                    w.byte(0)?;
+                }
+            } else {
+                w.byte(0)?;
+            }
+        }
         [Input::Text("holdsRow"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let layout = page.snapshot().ok()?.layout;

@@ -179,7 +179,7 @@ extension Painter {
     }
 
     private func titles(_ e: Element, _ layout: SegmentsLayout, _ c: Canvas) {
-        let scale = CGFloat(tilts.scale), strip = strip(e), shown = layout.slots.isEmpty ? nil : strip.pill(at: clock.now)
+        let scale = self.scale, strip = strip(e), shown = layout.slots.isEmpty ? nil : strip.pill(at: clock.now)
         if shown?.moves == true { again(1.0 / 60) }
         let inks = LoomSegmentsInks(backdrop: e.segmentBackdrop, darkTheme: palette.isDark)
         let ink = inks.isWhite ? Ink(1, 1, 1) : palette.ink(.token("text"), "text")

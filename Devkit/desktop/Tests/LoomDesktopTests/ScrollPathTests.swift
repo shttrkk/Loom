@@ -256,8 +256,8 @@ final class ScrollPathTests: XCTestCase {
         try scroll(page, to: 200)
         func aim(_ y: CGFloat) throws -> Double {
             page.move(CGPoint(x: 90, y: y), held: false)
-            for step in 1 ... 5 { page.frame(Self.size, scale: 1, time: page.clock.now + Double(step)) }
-            return try XCTUnwrap(page.painter.tilts.pose(of: XCTUnwrap(page.element(withId: "layer")))).state.target.x
+            for _ in 1 ... 300 { page.frame(Self.size, scale: 1, time: page.clock.now + 1.0 / 60) }
+            return try XCTUnwrap(page.hostedPage?.pointerTiltState(of: "layer")?.pose.x)
         }
         XCTAssertNotEqual(try aim(40), 0)
         XCTAssertEqual(try aim(240), 0)

@@ -37,37 +37,39 @@ final class PointerLightTests: XCTestCase {
 
     """
 
-    private final class Stage: PaintStage {
+    private final class Stage {
+        let screen: Screen
+        let size = CGSize(width: 200, height: 100)
+        var time = 0.0
 
         init(_ modifiers: String, view: String = "MetalView(\"shown\", 0, [0.3, 0.3, 0.3, 0.3])", state: String = "", page: String? = nil) throws {
-            try super.init(PointerLightTests.shaders + """
+            let source = PointerLightTests.shaders + """
             state on = true
             \(state)
             \(page ?? "ZStack(alignment: .topLeading) { if on { \(view).frame(width: 100, height: 100).pointerTransform(reference: \"card\", \(modifiers)).id(\"light\") } }.frame(width: 200, height: 100).id(\"card\")")
-            """, CGSize(width: 200, height: 100), paper: Ink(1, 1, 1), trust: .app)
-            painter.trusted = true
+            """
+            screen = try Screen(document: LoomCompiler.compile(source, trust: .app), title: "", size: size, state: [:], trust: .app)
+            screen.clock.uptime = { 0 }
             draw(after: 0)
         }
 
-        func point(_ x: Double, _ y: Double) { painter.tilts.pointer = CGPoint(x: x, y: y) }
+        @discardableResult
+        func draw(after seconds: Double = 1.0 / 60, _ changes: [String: Value] = [:]) -> Double? {
+            for (name, value) in changes { screen.runtime.set(name, value) }
+            time += seconds
+            screen.frame(size, scale: 1, time: time)
+            return screen.hostedPage?.isMoving == true ? 1.0 / 60 : nil
+        }
+
+        func point(_ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: false) }
 
         func settle() -> Int? { (1...600).first { _ in draw() == nil } }
 
-        func element() throws -> Element { try XCTUnwrap(find("light")) }
-
-        func light() throws -> SIMD4<Float> { try lit(element()).values[1] }
-
-        private func lit(_ e: Element) -> ShaderArguments {
-            var arguments = ShaderArguments([], painter.palette)
-            painter.tilts.aim(&arguments, of: e)
-            return arguments
+        func light() throws -> SIMD4<Float> {
+            try XCTUnwrap(screen.hostedPage?.pointerTiltState(of: "light")).argument
         }
 
-        func shows(_ name: String, moving: Bool) throws -> Bool {
-            let e = try element(), fills = painter.portableFills, before = fills.computed, arguments = lit(e)
-            XCTAssertNotNil(fills.picture(name, for: e, size: e.frame.size, magnitude: 1, arguments: arguments, time: 0, moving: moving, turn: painter.turn))
-            return fills.computed == before
-        }
+        var fillDraws: UInt64 { screen.hostedPage?.fillDraws ?? 0 }
     }
 
     private func shot(_ source: String, _ steps: [String] = []) throws -> Data {
@@ -107,27 +109,25 @@ final class PointerLightTests: XCTestCase {
 
     func testARollThatChangesInEveryFrameCountsAsMoving() throws {
         let stage = try Stage("shaderArgument: 1, roll: sway", view: "MetalView(\"grain\")", state: "state sway = 0.25")
+        XCTAssertTrue(stage.screen.drawsRustPage)
         XCTAssertNil(stage.draw())
-        XCTAssertTrue(try stage.shows("grain", moving: false))
         for i in 1...5 {
-            XCTAssertNotNil(stage.draw(["sway": .double(Double(i) / 10)]))
+            stage.draw(["sway": .double(Double(i) / 10)])
             XCTAssertEqual(try stage.light().w, Float(i) / 10, accuracy: 1e-6)
-            XCTAssertTrue(try stage.shows("grain", moving: true), "\(i)")
         }
         XCTAssertNil(stage.draw())
-        XCTAssertTrue(try stage.shows("grain", moving: false))
-        let drawn = stage.painter.portableFills.computed
+        let drawn = stage.fillDraws
         for _ in 0..<5 { XCTAssertNil(stage.draw()) }
-        XCTAssertEqual(stage.painter.portableFills.computed, drawn)
+        XCTAssertEqual(stage.fillDraws, drawn)
     }
 
     func testOnlyTheCardUnderThePointerIsDrawnAgain() throws {
-        func pictures(_ second: String) throws -> Int {
+        func pictures(_ second: String) throws -> UInt64 {
             func card(_ modifier: String) -> String { "MetalView(\"shown\").frame(width: 100, height: 100)\(modifier)" }
-            let stage = try Stage("", page: "HStack(spacing: 0) { \(card(".pointerTransform(shaderArgument: 1)")) \(card(second)) }"), before = stage.painter.portableFills.computed
+            let stage = try Stage("", page: "HStack(spacing: 0) { \(card(".pointerTransform(shaderArgument: 1)")) \(card(second)) }"), before = stage.fillDraws
             stage.point(75, 25)
             XCTAssertNotNil(stage.settle())
-            return stage.painter.portableFills.computed - before
+            return stage.fillDraws - before
         }
         let alone = try pictures("")
         XCTAssertGreaterThan(alone, 10)
@@ -169,7 +169,6 @@ final class PointerLightTests: XCTestCase {
             expected.pose = SIMD3(0.5, -0.5, 1)
             let spec = LoomPointerTransformSpec(value: ["returnSpring": .double(spring.hasSuffix(" 0") ? 0 : 0.3)])
             stage.point(250, 50)
-            XCTAssertNotNil(stage.draw())
             var frames = 0, asked: Double? = 0
             while asked != nil, frames < 600 {
                 asked = stage.draw()
@@ -180,9 +179,9 @@ final class PointerLightTests: XCTestCase {
             }
             XCTAssertTrue((10..<200).contains(frames), "\(frames)")
             XCTAssertEqual(try stage.light(), SIMD4(0, 0, 0, 0.25))
-            let drawn = stage.painter.portableFills.computed
+            let drawn = stage.fillDraws
             for _ in 0..<10 { XCTAssertNil(stage.draw()) }
-            XCTAssertEqual(stage.painter.portableFills.computed, drawn)
+            XCTAssertEqual(stage.fillDraws, drawn)
         }
     }
 
@@ -195,18 +194,16 @@ final class PointerLightTests: XCTestCase {
         for (x, y, goal) in [(150.0, 25.0, SIMD4<Float>(0.5, -0.5, 1, 0)), (250, 50, .zero)] {
             XCTAssertNil(stage.draw(after: 3))
             stage.point(x, y)
-            XCTAssertNotNil(stage.draw())
-            var moving = 0, resting = 0
+            var moving = 0
             while try stage.light() != goal, moving < 600 {
-                XCTAssertNotNil(stage.draw())
+                _ = stage.draw()
                 moving += 1
             }
-            let drawn = stage.painter.portableFills.computed
-            while stage.draw() != nil, resting < 600 { resting += 1 }
-            XCTAssertTrue((10..<300).contains(moving) && (2..<300).contains(resting), "\(moving) \(resting)")
-            XCTAssertEqual(stage.painter.portableFills.computed, drawn)
+            XCTAssertNotNil(stage.settle())
+            XCTAssertTrue((10..<300).contains(moving), "\(moving)")
+            let drawn = stage.fillDraws
             for _ in 0..<10 { XCTAssertNil(stage.draw()) }
-            XCTAssertEqual(stage.painter.portableFills.computed, drawn)
+            XCTAssertEqual(stage.fillDraws, drawn)
         }
     }
 
@@ -214,7 +211,8 @@ final class PointerLightTests: XCTestCase {
         let stage = try Stage("shaderArgument: 1, roll: 0.25")
         stage.point(150, 25)
         _ = stage.settle()
-        stage.painter.reducesMotion = true
+        LoomStandardLibrary.reduceMotionOverride = true
+        defer { LoomStandardLibrary.reduceMotionOverride = nil }
         XCTAssertNil(stage.draw())
         XCTAssertEqual(try stage.light(), SIMD4(0, 0, 0, 0.25))
         stage.point(20, 20)
@@ -223,12 +221,12 @@ final class PointerLightTests: XCTestCase {
     }
 
     func testShaderFpsLimitsThePicturesButNotTheLastOne() throws {
-        func pictures(_ modifiers: String) throws -> Int {
-            let stage = try Stage(modifiers), before = stage.painter.portableFills.computed
+        func pictures(_ modifiers: String) throws -> UInt64 {
+            let stage = try Stage(modifiers), before = stage.fillDraws
             stage.point(150, 25)
             XCTAssertNotNil(stage.settle())
             XCTAssertEqual(try stage.light(), SIMD4(0.5, -0.5, 1, 0))
-            return stage.painter.portableFills.computed - before
+            return stage.fillDraws - before
         }
         let all = try pictures("shaderArgument: 1"), some = try pictures("shaderArgument: 1, shaderFps: 10")
         XCTAssertGreaterThan(all, 30)

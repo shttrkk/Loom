@@ -43,6 +43,19 @@ pub(crate) struct Look {
     pub is_visible: bool,
 }
 
+pub struct TiltState {
+    pub x: f64,
+    pub y: f64,
+    pub hover: f64,
+    pub roll: f64,
+    pub pitch: f64,
+    pub yaw: f64,
+    pub argument: [f32; 4],
+    pub visible: bool,
+    pub matrix: Option<[f64; 16]>,
+    pub color: Option<[f64; 4]>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Pose {
     at: [f64; 3],
@@ -54,6 +67,8 @@ struct State {
     reference: Option<u32>,
     pose: Pose,
     target: [f64; 3],
+    roll: f64,
+    doc_roll: f64,
     seen: Option<f64>,
     waited: f64,
     argument: Option<[f32; 4]>,
@@ -63,7 +78,12 @@ struct State {
 pub(crate) struct Tilts {
     states: Map<u32, State>,
     aims: Map<u32, [f64; 3]>,
+    rolls: Map<u32, f64>,
     point: Option<[f64; 2]>,
+    frozen: bool,
+    suspended: bool,
+    moved: bool,
+    pending_aim: bool,
 }
 
 fn within(session: &Session<'_>, mut index: usize, name: &str) -> Result<bool> {
@@ -177,22 +197,22 @@ impl Tilt {
         if self.raw { [x, y] } else { [x * z, y * z] }
     }
 
-    fn argument(&self, pose: [f64; 3]) -> [f32; 4] {
+    fn argument(&self, pose: [f64; 3], roll: f64) -> [f32; 4] {
         let [x, y] = self.at(pose);
-        [x as f32, y as f32, pose[2] as f32, self.roll as f32]
+        [x as f32, y as f32, pose[2] as f32, roll as f32]
     }
 
-    fn color(&self, pose: [f64; 3]) -> Option<Ink> {
+    fn color(&self, pose: [f64; 3], roll: f64) -> Option<Ink> {
         let last = self.colors.len().checked_sub(1)?;
-        let place = self.argument(pose)[usize::from(self.vertical_color)];
+        let place = self.argument(pose, roll)[usize::from(self.vertical_color)];
         let index = ((place + 1.) * (last as f32 / 2.)).round();
         let index = if index.is_finite() { index.clamp(0., last as f32) as usize } else { self.colors.len() / 2 };
         self.colors.get(index).copied()
     }
 
-    fn matrix(&self, pose: [f64; 3], size: [f64; 2], scale: f64) -> (Matrix, bool) {
+    fn matrix(&self, pose: [f64; 3], roll: f64, size: [f64; 2], scale: f64) -> (Matrix, bool) {
         let [x, y, z] = pose;
-        let rolled = if self.yaw != 0. { self.roll } else { 0. };
+        let rolled = if self.yaw != 0. { roll } else { 0. };
         let turns = |matrix: Matrix| {
             let matrix = if self.pitch != 0. { matrix.rotated(-self.pitch * y * z, [1., 0., 0.]) } else { matrix };
             if self.yaw != 0. { matrix.rotated(self.yaw * x * z + rolled, [0., 1., 0.]) } else { matrix }
@@ -291,6 +311,18 @@ impl Tilts {
         self.states.is_empty()
     }
 
+    pub(crate) fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
+    pub(crate) fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    pub(crate) fn is_running(&self) -> bool {
+        !self.frozen && (self.pending_aim || self.states.values().any(|s| s.moves()))
+    }
+
     pub fn forget(&mut self, e: u32) {
         if !self.states.is_empty() {
             self.states.remove(&e);
@@ -302,17 +334,106 @@ impl Tilts {
     }
 
     pub fn point_at(&mut self, point: Option<[f64; 2]>) -> bool {
+        if self.suspended {
+            return false;
+        }
         let changed = self.point != point;
         self.point = point;
-        changed && !self.states.is_empty()
+        if changed && self.frozen && !self.states.is_empty() {
+            self.pending_aim = true;
+        }
+        changed && !self.states.is_empty() && !self.frozen
+    }
+
+    pub fn set_roll(&mut self, reference: &str, roll: f64) -> bool {
+        let Some(key) = label(reference) else { return false };
+        let clamped = if roll.is_finite() { roll.clamp(-PI, PI) } else { 0. };
+        let old = self.rolls.get(&key).copied().unwrap_or(0.);
+        if clamped == old {
+            return false;
+        }
+        if clamped == 0. {
+            self.rolls.remove(&key);
+        } else {
+            self.rolls.insert(key, clamped);
+        }
+        let mut matched = false;
+        let running = self.is_running();
+        for state in self.states.values_mut() {
+            if state.reference == Some(key) {
+                matched = true;
+                if !running {
+                    state.roll = clamped;
+                    state.argument = None;
+                    self.moved = true;
+                }
+            }
+        }
+        matched
+    }
+
+    pub fn set_frozen(&mut self, frozen: bool) -> bool {
+        if self.frozen == frozen {
+            return false;
+        }
+        self.frozen = frozen;
+        if frozen {
+            for state in self.states.values_mut() {
+                let wanted = state.reference.and_then(|k| self.rolls.get(&k).copied()).unwrap_or(0.);
+                if state.roll != wanted {
+                    state.roll = wanted;
+                    state.argument = None;
+                    self.moved = true;
+                }
+            }
+        }
+        true
+    }
+
+    pub fn set_suspended(&mut self, suspended: bool) -> bool {
+        if self.suspended == suspended {
+            return false;
+        }
+        self.suspended = suspended;
+        if suspended {
+            self.point = None;
+            self.pending_aim = false;
+            for state in self.states.values_mut() {
+                state.target = [0.; 3];
+            }
+        }
+        true
+    }
+
+    pub fn reset(&mut self) -> bool {
+        self.point = None;
+        let mut changed = false;
+        for state in self.states.values_mut() {
+            if state.pose != Pose::default() || state.target != [0.; 3] {
+                state.pose = Pose::default();
+                state.target = [0.; 3];
+                state.seen = None;
+                state.argument = None;
+                changed = true;
+            }
+        }
+        if changed {
+            self.moved = true;
+        }
+        changed
+    }
+
+    pub fn take_moved(&mut self) -> bool {
+        std::mem::take(&mut self.moved)
     }
 
     pub fn begin(&mut self) {
         self.aims.clear();
+        self.pending_aim = false;
     }
 
     pub fn aims(&self) -> bool {
-        self.point.is_some() && !self.states.is_empty()
+        self.point.is_some() && !self.states.is_empty() && !self.suspended && !self.frozen
     }
 
     pub fn aim(&mut self, name: u32, frame: Frame, place: Affine) {
@@ -330,53 +451,108 @@ impl Tilts {
         }
     }
 
+    fn total_roll(tilt: &Tilt, host_roll: f64) -> f64 {
+        (tilt.roll + host_roll).clamp(-PI, PI)
+    }
+
     pub fn follow(&mut self, e: u32, tilt: &Tilt, stage: Option<Stage>, frame: Frame, place: Affine) -> bool {
+        let suspended = self.suspended || tilt.suspended;
+        let frozen = self.frozen || tilt.frozen;
         let target = match tilt.reference {
-            _ if tilt.suspended => [0.; 3],
+            _ if suspended => [0.; 3],
             Some(name) => self.aims.get(&name).copied().unwrap_or_default(),
             None => self.target(frame, place),
         };
+        let host_roll = tilt.reference.and_then(|k| self.rolls.get(&k).copied()).unwrap_or(0.);
+        let mut mounted_moved = false;
         if self.states.get(&e).is_none_or(|state| state.reference != tilt.reference) {
             let peers = self.states.values();
             let pose = peers.filter(|peer| peer.reference.is_some() && peer.reference == tilt.reference).map(|peer| peer.pose).next();
-            self.states.insert(e, State { reference: tilt.reference, pose: pose.unwrap_or_default(), ..State::default() });
+            let initial = pose.unwrap_or_default();
+            if initial != Pose::default() || Self::total_roll(tilt, host_roll) != 0. {
+                mounted_moved = true;
+            }
+            self.states.insert(e, State { reference: tilt.reference, pose: initial, roll: host_roll, doc_roll: tilt.roll, ..State::default() });
         }
         let Some(state) = self.states.get_mut(&e) else { return false };
-        state.target = target;
+        if !frozen {
+            state.target = target;
+        }
+        let prev_pose = state.pose.at;
+        let prev_roll = Self::total_roll(tilt, state.roll);
+        let prev_doc = state.doc_roll;
+        if state.roll != host_roll {
+            state.roll = host_roll;
+        }
+        if state.doc_roll != tilt.roll {
+            state.doc_roll = tilt.roll;
+        }
+        let total_roll = Self::total_roll(tilt, state.roll);
         let Some(stage) = stage.filter(|stage| !stage.reduces_motion) else {
-            *state = State { reference: tilt.reference, ..State::default() };
+            let had = state.pose != Pose::default();
+            *state = State { reference: tilt.reference, roll: host_roll, doc_roll: tilt.roll, ..State::default() };
+            if had {
+                self.moved = true;
+            }
             return false;
         };
-        if tilt.frozen || !state.moves() {
+        if frozen || !state.moves() {
             state.seen = None;
         } else {
             if let Some(seen) = state.seen.filter(|&seen| stage.time > seen) {
                 state.step(tilt.spring, (stage.time - seen).min(0.1));
             }
-            state.seen = Some(stage.time);
+            state.seen = state.moves().then_some(stage.time);
         }
-        let moves = !tilt.frozen && state.moves();
-        if tilt.argument.is_some() && (state.is_due(tilt.interval, moves) || state.argument.is_none()) {
-            state.argument = Some(tilt.argument(state.pose.at));
+        if mounted_moved || state.pose.at != prev_pose || total_roll != prev_roll || tilt.roll != prev_doc {
+            self.moved = true;
+        }
+        let moves = !frozen && state.moves();
+        if tilt.argument.is_some() && (state.is_due(tilt.interval, moves) || state.argument.is_none() || total_roll != prev_roll || tilt.roll != prev_doc) {
+            state.argument = Some(tilt.argument(state.pose.at, total_roll));
         }
         moves
     }
 
     pub fn color(&self, e: u32, tilt: &Tilt) -> Option<Ink> {
-        tilt.color(self.states.get(&e).map_or([0.; 3], |state| state.pose.at))
+        let state = self.states.get(&e);
+        let pose = state.map_or([0.; 3], |state| state.pose.at);
+        let roll = Self::total_roll(tilt, state.map_or(0., |state| state.roll));
+        tilt.color(pose, roll)
     }
 
     pub fn look(&self, e: u32, tilt: &Tilt, size: [f64; 2], scale: f64, anchor: [f64; 2]) -> Look {
         let state = self.states.get(&e);
         let pose = state.map_or([0.; 3], |state| state.pose.at);
-        let (matrix, is_visible) = tilt.matrix(pose, size, scale);
+        let roll = Self::total_roll(tilt, state.map_or(0., |state| state.roll));
+        let (matrix, is_visible) = tilt.matrix(pose, roll, size, scale);
         let matrix = if tilt.rotate == 0. { straight(matrix, size, [anchor[0] * size[0], anchor[1] * size[1]]) } else { matrix };
-        let argument = state.and_then(|state| state.argument).unwrap_or_else(|| tilt.argument(pose));
+        let argument = state.and_then(|state| state.argument).unwrap_or_else(|| tilt.argument(pose, roll));
         Look {
             matrix: (matrix != Matrix::IDENTITY).then_some(matrix),
             argument: tilt.argument.map(|slot| (slot, argument)),
             is_visible,
         }
+    }
+
+    pub fn state(&self, e: u32, tilt: &Tilt, size: [f64; 2], scale: f64, anchor: [f64; 2], theme: &Theme) -> Option<TiltState> {
+        let state = self.states.get(&e)?;
+        let pose = state.pose.at;
+        let roll = Self::total_roll(tilt, state.roll);
+        let look = self.look(e, tilt, size, scale, anchor);
+        let [x, y, hover] = pose;
+        Some(TiltState {
+            x,
+            y,
+            hover,
+            roll,
+            pitch: -tilt.pitch * y * hover,
+            yaw: tilt.yaw * x * hover + if tilt.yaw != 0. { roll } else { 0. },
+            argument: state.argument.unwrap_or_else(|| tilt.argument(pose, roll)),
+            visible: look.is_visible,
+            matrix: look.matrix.map(|m| m.0),
+            color: tilt.color(pose, roll).map(|ink| theme.rgba(ink)),
+        })
     }
 }
 
@@ -430,7 +606,7 @@ mod tests {
         let tilt = Tilt { pitch: 0.4, yaw: 0.5, parallax: [3., 2.], ..still() };
         let tilts = settled(&tilt, [75., 75.]);
         let pose = tilts.states.get(&1).unwrap().pose.at;
-        let raw = tilt.matrix(pose, [100.; 2], 2.).0.0;
+        let raw = tilt.matrix(pose, 0., [100.; 2], 2.).0.0;
         assert!(raw[1] != 0. || raw[4] != 0.);
         for anchor in [[0.5; 2], [0., 0.], [1., 0.25]] {
             let m = tilts.look(1, &tilt, [100.; 2], 2., anchor).matrix.unwrap().0;
@@ -451,7 +627,7 @@ mod tests {
         ] {
             let tilts = settled(&tilt, [75., 75.]);
             let pose = tilts.states.get(&1).unwrap().pose.at;
-            let raw = tilt.matrix(pose, [100.; 2], 2.).0;
+            let raw = tilt.matrix(pose, 0., [100.; 2], 2.).0;
             assert_eq!(tilts.look(1, &tilt, [100.; 2], 2., [0.; 2]).matrix, Some(raw));
         }
     }
@@ -480,7 +656,7 @@ mod tests {
         }
         for (count, expected) in [(1, [1., 0., 0., 1.]), (2, [0., 1., 0., 1.]), (3, [0., 1., 0., 1.]), (4, [0., 0., 1., 1.])] {
             let tilt = Tilt { colors: palette(&fields, &colors[..count], &mut theme).unwrap(), ..still() };
-            assert_eq!(theme.rgba(tilt.color([0.; 3]).unwrap()), expected);
+            assert_eq!(theme.rgba(tilt.color([0.; 3], 0.).unwrap()), expected);
         }
     }
 }

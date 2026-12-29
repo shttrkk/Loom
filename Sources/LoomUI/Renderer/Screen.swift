@@ -101,6 +101,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (drawsRustPage, rustPagePlace, rustPageTime, declined) = (false, nil, nil, false)
         guard permitsRustDisplay else { return decline("protected surface") }
         guard canvas.t.isEven, canvas.blend == nil, !canvas.isInlineImage else { return decline("canvas transform or blend") }
+        hostedPage?.setKeepsTooltip(keepsRustTooltip)
         #if LOOM_NO_SWIFT_ENGINE
         guard let page = prepareRustPage(size, scale, time) else { return false }
         #else
@@ -147,11 +148,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let synced = runtime.hasPagers && pageSwipes.isEmpty && hostedPage?.syncPagers(runtime) == true
         if synced { hostingView?.advanceScrolling() }
+        (drawnPointer, drawnDue, awaitsFrame) = (pointerLook, clock.next, false)
+        tiltsMoved()
         if hostedPage?.isMoving == true || hostedPage?.needsHostTexts == true || synced { redraw() }
-        if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, tip.palette, on: canvas) }
+        if parent == nil, let tip = hostOrChildTooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, tip.palette, on: canvas) }
         if nested.isEmpty, let pointer, cursorChecks.isDue(at: pointer, time: time, drawsAgainSoon: hostedPage?.isMoving == true || synced) { followCursor(pointer) }
-        drawnDue = clock.next
-        if let due = [drawnDue, flights?.next].compactMap({ $0 }).min() { RenderWindows.current.wake(after: max(0, due - time)) }
+        if let due = [drawnDue, flights?.next, hostedPage?.deadline].compactMap({ $0 }).filter(\.isFinite).min() { RenderWindows.current.wake(after: max(0, due - time)) }
         return true
     }
 
@@ -238,7 +240,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let data = hostedPage?.send(routed, at: p, modifiers: modifiers), data.count > 9 else { return false }
         let end = 9 + 5 * (0..<4).reduce(0) { $0 | Int(data[5 + $1]) << (8 * $1) }
         guard end < data.count else { return false }
-        if end > 9 { awaitsFrame = true }
+        if end > 9 || data[end] == 1 { awaitsFrame = true }
         redraw()
         guard data[end] == 3 else { return data[end] == 2 && receiveRust(data, at: end + 1) }
         var offer = LoomRustReader(data, start: end + 1)
@@ -259,6 +261,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool {
         if held {
             guard pressedChild == nil else { return false }
+            hostedPage?.setKeepsTooltip(keepsRustTooltip)
             let x = Value.double(p.x), y = Value.double(p.y)
             hostedPointer(!rustHoldsRow && reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(6), x, y, .double(Double(pressSlop))]], at: p, modifiers: modifiers)
             return rustHoldsTab
@@ -288,7 +291,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let cached = swiftPointerNeed, cached.runtime == ObjectIdentifier(runtime) { return cached.needs }
         let needs = document.uses(.physics) || document.uses(.scene3d) && runtime.hasHandler("hover3d") || document.nodes.contains { node in
             [.chartPreview, .chartLegend, .slider, .segments].contains(node.kind) ||
-                node.props.contains { [.tooltip, .onTextAction, .selectable].contains($0.key) }
+                node.props.contains { [.onTextAction, .selectable].contains($0.key) }
         }
         swiftPointerNeed = (ObjectIdentifier(runtime), needs)
         return needs
@@ -504,6 +507,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var longPress: (() -> Void)?
     let tooltips: Tooltips
     var hostTooltip: (CGPoint) -> AnyObject? = { _ in nil }
+    var tiltRolls: [String: Double] = [:], tiltFrozen = false, tiltSuspended = false
     public var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
     var wheelRoll: (element: Element, point: CGPoint, rest: Double, hidden: Double, speed: Double, time: Double)?
@@ -1017,7 +1021,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.time = time
         if session.awaitsRows, [painter.bar.shown, painter.scrolled?.element].contains(where: { $0.map { painter.indicator($0) > 0 && session.awaitsRows(in: $0, size) } == true }) { finishOpening() }
         painter.mediaOffset = clock.mediaOffset
-        painter.tilts.scale = scale
         painter.focusRing = focused == nil ? nil : { [weak self] in self?.focusRing }
         painter.ringed = focused
         overlayEffects.start(limit: OverlayEffectPlan.limit(for: runtime.trust), rightToLeft: self.rightToLeft, still: reducesMotion) { [unowned self] in elementFrame($0) }
@@ -1414,7 +1417,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func finishPointer(at time: Double, places: (Int, Int, Int?, Bool), drawsAgainSoon: Bool) {
         if places != drawnPlaces || places.3 {
             if places.3 || drawnPlaces.2 != nil || (places.0, places.1) != (drawnPlaces.0, drawnPlaces.1) { frameRoot?.stirred = true }
-            tooltips.follow(inside)
         }
         drawnPlaces = places
         (drawnPointer, drawnDue, awaitsFrame) = (pointerLook, clock.next, false)
@@ -1440,7 +1442,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let followersMoved = painter.scrollPaths?.moved == true || nested.values.contains { $0.painter.rowPins?.moved == true || $0.painter.scrollPaths?.moved == true }
         if looksAgain || followersMoved, let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
         if pinches.values.contains(where: { route in route.child.map { child in !nested.values.contains { $0 === child } } == true }) { cancelPinch() }
-        if let p = hoveredChild == nil ? pointer ?? tooltips.pointer : childPointer {
+        if let p = hoveredChild == nil ? pointer : childPointer {
             if cursorChecks.isDue(at: p, time: time, drawsAgainSoon: drawsAgainSoon) {
                 if let pointer { if runtime.rustOnly { followCursor(pointer) } else { shownCursor = .some(cursor(at: pointer)) } }
                 if stirred, pressedChild == nil, restsUnderPointer, !top.showsMenu, !isUnderMenu { lookAgain(at: p) }
@@ -1458,23 +1460,30 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func hostedHover(_ p: CGPoint, content: Bool, modifiers: UInt32) {
         guard hearsPointer || painter.pressed != nil else { return }
+        hostedPage?.setKeepsTooltip(keepsRustTooltip)
         hostedPointer([[.int(2), .double(p.x), .double(p.y), .null, .bool(content)]], at: p, modifiers: modifiers)
         followCursor(p)
     }
 
     func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause? = .content, redraws: Bool = true, relights: Bool = true) {
-        if drawsRustPage, let cause, !painter.bar.isFrozen {
-            if let p = point {
-                if cause == .move || runtime.hoverHandlers { hostedHover(p, content: cause == .content, modifiers: scrollModifiers) }
+        if drawsRustPage, !painter.bar.isFrozen {
+            hostedPage?.setKeepsTooltip(keepsRustTooltip)
+            if let cause {
+                if let p = point {
+                    if cause == .move || runtime.hoverHandlers || document.uses(.tooltip) && painter.pressed == nil { hostedHover(p, content: cause == .content, modifiers: scrollModifiers) }
+                } else {
+                    let exit: [Value] = leavingAt.map { [.double($0.x), .double($0.y)] } ?? []
+                    hostedPointer([[.int(2)], [.int(2), .null] + exit], at: .zero, modifiers: 0)
+                }
+            } else if let p = point {
+                if hostedPage?.lookOnly(at: p, time: clock.now) == true { redraw() }
             } else {
-                let exit: [Value] = leavingAt.map { [.double($0.x), .double($0.y)] } ?? []
-                hostedPointer([[.int(2)], [.int(2), .null] + exit], at: .zero, modifiers: 0)
+                hostedPointer([[.int(2)]], at: .zero, modifiers: 0)
             }
         }
         if point == nil { shownCursor = nil } else if !hearsPointer, painter.pressed == nil { return aimTooltip(at: point) }
         var acted = redraws
         pointer = point
-        painter.tilts.pointer = point
         var barHits = ScrollBar.Hits()
         let seeksBar = painter.bar.canShow
         var tooltipHit: (element: Element, local: CGPoint)?
@@ -1494,7 +1503,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let p = showBar(barHits) ? nil : point
         if p == nil { (tooltipHit, topHit, found) = (nil, nil, LoomHoverTargets()) }
         found.drop(where: isBusy)
-        tooltips.aim(at: tooltipHit.flatMap { !isBusy($0.element) ? $0.element : nil } ?? (showsTooltip ? p.flatMap(hostTooltip) : nil), p)
+        tooltips.aim(at: (drawsRustPage ? nil : tooltipHit.flatMap { !isBusy($0.element) ? $0.element : nil }) ?? (showsTooltip ? p.flatMap(hostTooltip) : nil), p)
         painter.hovered = topHit.flatMap { !isBusy($0.element) ? $0.element : nil }
         painter.hoveredChart = found.chart?.element
         if let chart = found.chart { painter.chartPointer = chart.local }
@@ -1625,7 +1634,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             RowSwipes.claims(e, at: local.x) && (strip == nil || e.swipeFields.map(LoomSwipeOptionLists.drags) == false)
         }?.element
         if let row, swipes.begin(row, by: CGFloat(dx)) {
-            tooltips.dismiss()
+            dismissTooltips()
         } else if let view = hit(p, LoomViewSwipe.takes)?.element {
             swipes.beginView(view, by: CGFloat(dx))
         } else {
@@ -1761,7 +1770,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             && windowScroll == nil && !gestures.scroll.isResolved
     }
 
-    var highlighted: Element? { painter.hoverColored }
+    var highlighted: Element? {
+        #if LOOM_PORTABLE && !os(Android)
+        if drawsRustPage { return hostedPage?.hoverColorTooltip != nil ? runtime.root : nil }
+        #endif
+        return painter.hoverColored
+    }
 
     var reorder: Reorder? { painter.reorder }
 
@@ -3873,7 +3887,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if kind == 0, text.count == 1, typeIntoGame(text.lowercased(), isRepeat: isRepeat) { return loom_host_redraw() }
         guard let field = painter.field, field.session == session, let e = field.element else { return }
         guard !Field.secret(e) && e.kind != .codeField || kind == 0 || kind == 4 else { return }
-        tooltips.dismiss()
+        dismissTooltips()
         if kind == 0, top.painter.menu != nil {
             top.painter.menu?.type(text, at: clock.now)
             return loom_host_redraw()

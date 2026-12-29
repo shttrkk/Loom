@@ -78,6 +78,16 @@ final class ScrollActions {
         for (request, _) in pending where request.enqueue(jump) { page.dirty = true }
         return page.dirty
         #else
+        #if LOOM_PORTABLE && !os(Android)
+        if let page = session.runtime.pageSession, let handle = page.handle, screen.hostedPage != nil {
+            func jump(_ name: String, _ kind: UInt8, _ anchor: String, _ value: CGFloat, _ animated: Bool) -> Bool {
+                let id = Array(name.utf8), key = Array(anchor.utf8)
+                return loom_scroll_enqueue(handle.id, id, id.count, kind, key, key.count, value, animated, true).taken
+            }
+            for (request, _) in pending where request.enqueue(jump) { page.dirty = true }
+            return page.dirty
+        }
+        #endif
         let kept = session.keptElements
         defer { session.keptElements = kept }
         for (request, keyed) in pending {

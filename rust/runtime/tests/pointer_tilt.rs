@@ -66,6 +66,31 @@ fn a_card_follows_the_pointer_and_a_roll_and_rests_without_them() {
     assert!((turns[0][2] - 0.5_f64.cos()).abs() < 1e-9);
 }
 
+#[test]
+fn leaving_the_window_returns_a_tilted_card_to_rest() {
+    let hex = include_str!("fixtures/pointer-tilt.txt").trim();
+    let digits = (0..hex.len()).step_by(2);
+    let data: Vec<u8> = digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    for leave in [Touch::LeaveLook, Touch::LeaveHover(Point { x: 75., y: 25. })] {
+        let mut surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Host).unwrap();
+        let hover = Touch::Hover { point: Point { x: 75., y: 25. }, leave_local: None, content_changed: false };
+        page.step_inputs(&[], &[TimedInput { time: 1., event: hover }], surface, &mut Host, |_, _, _| unreachable!()).unwrap();
+        for _ in 0..200 {
+            surface.now += 1. / 60.;
+            page.step(&[], &[], surface, &mut Host).unwrap();
+        }
+        assert_eq!(leaning(&page.snapshot().unwrap())[0], [5., -5., 1.]);
+        let (shown, _) = page.step_inputs(&[], &[TimedInput { time: surface.now, event: leave }], surface, &mut Host, |_, _, _| unreachable!()).unwrap();
+        assert!(shown.moves_on);
+        for _ in 0..200 {
+            surface.now += 1. / 60.;
+            page.step(&[], &[], surface, &mut Host).unwrap();
+        }
+        assert!(leaning(&page.snapshot().unwrap()).is_empty());
+    }
+}
+
 fn light(page: &Page<'_>) -> (bool, [f32; 4]) {
     let shown = page.snapshot().unwrap();
     let shader = &shown.display.drawing().unwrap().shaders[0];
