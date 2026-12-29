@@ -1021,6 +1021,16 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.floats(&[shield.area.x, shield.area.y, shield.area.width, shield.area.height])?;
             }
         }
+        [Input::Text("dropShield"), x, y, width, height, Input::Bool(in_scrolls)] => {
+            let area = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
+            if let Some(shield) = page.drop_shield_in(area, in_scrolls).ok()? {
+                w.byte(shield.kinds.bits())?;
+                w.floats(&[shield.area.x, shield.area.y, shield.area.width, shield.area.height])?;
+            }
+        }
+        [Input::Text("lookLock"), ref args @ ..] => {
+            super::pointer_lock::query(live, args, &mut w)?;
+        }
         [Input::Text("textureSource"), Input::Text(name), Input::Text(consumer)] => {
             let snapshot = page.snapshot().ok()?;
             let layout = snapshot.layout;
