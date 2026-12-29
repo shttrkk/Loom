@@ -2465,6 +2465,39 @@ mod tests {
     }
 
     #[test]
+    fn a_pressed_token_leaves_focus_alone_until_release_then_takes_keys() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+
+        let id = token_field(3, "abc", "");
+        let send = |event: &[Input<'_>]| reported(id, 1., &[List(event)]);
+        send(&[Int(16), Text("name"), Int(0)]);
+        let (x, y, previous) = {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            let previous = page.focused_identity().unwrap();
+            let snap = page.snapshot().unwrap();
+            let kind = loom_runtime::layout::tree::Kind::TokenField as u8;
+            let (at, node) = snap.session.instances().iter().enumerate().find(|(_, n)| n.kind == kind).unwrap();
+            let chip = snap.layout.token_rect(node.identity, 2, &[]).unwrap();
+            let field = page.control_frame(at as u32).unwrap();
+            (Double(field.x + chip.x + 4.), Double(field.y + chip.y + chip.height / 2.), previous)
+        };
+        send(&[Int(0), x, y, Int(1)]);
+        send(&[Int(16), Null, x, y, Int(1), Bool(false)]);
+        assert_eq!(crate::with_page_snapshot(id, |s| s.layout.focused_field().map(|(_, f)| f.identity)).unwrap(), Some(previous));
+        send(&[Int(1), x, y, Null, Bool(false), Int(1)]);
+        assert_eq!(field_state(id).2, Some((0..0, Some(2))));
+        for (key, selected) in [("left", 1), ("right", 2), ("backspace", 3)] {
+            send(&[Int(11), Text(key), Null, Int(0)]);
+            assert_eq!(field_state(id).2, Some((0..0, Some(selected))), "{key}");
+        }
+        assert_eq!(field_state(id).0, "remove 2, ");
+        assert_eq!(field_state(id).1, "abc");
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn keys_choose_and_remove_the_tokens_of_a_field_as_in_swift() {
         use Input::{Bool, Int, Text};
         use loom_runtime::controls::keyboard::COMMAND;

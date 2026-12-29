@@ -4304,6 +4304,9 @@ impl<'doc> Page<'doc> {
         let (mut committed, mut takes_press, mut part, mut cell) = (None, None, None, None);
         let was = self.focus();
         if let Typed::Focus(place, press) = input {
+            if press.is_some() && self.layout.holds_token() {
+                return Ok(Outcome::default());
+            }
             let (next, is_under) = self.field_to_focus(place, press)?;
             takes_press = press.map(|_| is_under);
             if let Some(instance) = next.filter(|&instance| is_under && self.is_time(instance)) {

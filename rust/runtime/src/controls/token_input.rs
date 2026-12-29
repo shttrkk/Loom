@@ -356,6 +356,10 @@ impl PageLayout {
         std::mem::take(&mut self.tokens.cleared)
     }
 
+    pub(crate) fn holds_token(&self) -> bool {
+        self.tokens.held.is_some()
+    }
+
     pub(crate) fn follow_held_token(&mut self, session: &Session<'_>) -> Result<()> {
         let Some(held) = &self.tokens.held else { return Ok(()) };
         let field = session.instances().iter().position(|node| node.identity == held.field);

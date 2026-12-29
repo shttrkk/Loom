@@ -2283,8 +2283,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !drawsRustPage || ended?.isHeld == true, !dragged, !selectsText, pressed.map(LoomPointerPress.keepsDoubleClick) != true { doubleTapMouseUp(p, clicks: clicks) }
         if let e = pressed, e.kind == .tokenField {
             guard let (hit, keepsFocus) = pressedToken, let (_, local) = self.hit(p, { $0 === e }), let over = token(e, at: local), over.token.part == hit.token.part else { return }
-            if hit.onClear, over.onClear { return remove(hit.token, from: e) }
-            return keepsFocus ? () : choose(hit.token.part, of: e)
+            if hit.onClear, over.onClear { return drawsRustPage ? () : remove(hit.token, from: e) }
+            guard !keepsFocus else { return }
+            if drawsRustPage, onFieldSync == nil { _ = focus(e, selectAll: false) }
+            else { choose(hit.token.part, of: e) }
+            return
         }
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider, e.kind != .chartPreview else { return }
         if e.kind == .segments {
@@ -3256,24 +3259,29 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func blurAll() { top.leaveRust(); top.blur() }
 
-    func focus(_ e: Element, selectAll: Bool) -> Bool {
+    func focus(_ e: Element, selectAll: Bool, traversing: Bool = false) -> Bool {
+        #if LOOM_PORTABLE && !os(Android)
+        if drawsRustPage, onFieldSync == nil, !painter.isHosted(e),
+           e.kind == .tokenField || e.kind == .textField && (traversing || FieldTexts.key(e) == nil) {
+            focus(nil)
+            return focusInput(e, selectAll: selectAll)
+        }
+        #endif
         if e.kind == .timePicker ? painter.timeEntry?.element !== e : painter.field?.element !== e {
             blurAll()
             if e.kind == .timePicker { focus(e, field: 0) } else { focus(e) }
         }
-        if selectAll, let field = painter.field, field.element === e, !Field.takesKeys(e) { selectAllText(in: field) }
+        if selectAll, let field = painter.field, field.element === e, !Field.takesKeys(e) {
+            _ = field.sync()
+            settle(field)
+            edited(field) { $0.select(0..<$0.length) }
+        }
         return true
     }
 
     func draw(_ art: @escaping (String, Canvas, CGRect) -> Bool) { painter.art = { art($0, $1.unturned, $2) } }
 
     private func settle(_ field: Field) { if field.edit.marked != nil { edited(field) { $0.unmark() } } }
-
-    private func selectAllText(in field: Field) {
-        _ = field.sync()
-        settle(field)
-        edited(field) { $0.select(0..<$0.length) }
-    }
 
     private static func accepted(_ text: String, to field: Field) -> String {
         field.element?.kind == .codeField ? LoomCodeEntry.digits(in: text).map(String.init).joined() : text
@@ -3945,8 +3953,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let current = painter.field?.element ?? painter.timeEntry?.element ?? focused
         if !fieldsOnly, let current, current === tabStop(back: !back), handOverTab(back: back) { return }
         guard let next = tabStop(after: current, back: back, fieldsOnly: fieldsOnly) else { return }
-        focusControl(next)
-        if !fieldsOnly, let field = painter.field, let e = field.element, !Field.takesKeys(e) { selectAllText(in: field) }
+        focusControl(next, selectAll: !fieldsOnly)
     }
 
     private func takeFocusReveal() -> Element? {
@@ -3954,12 +3961,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return unrevealed.flatMap { $0 === painter.field?.element || $0 === painter.timeEntry?.element || $0 === focused ? $0 : nil }
     }
 
-    public func focusControl(_ next: Element) {
+    public func focusControl(_ next: Element) { focusControl(next, selectAll: false) }
+
+    private func focusControl(_ next: Element, selectAll: Bool) {
         #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage, !Field.takes(next), next.kind != .timePicker { hostedPage?.focus(next); hostFocus?(next); return redraw() }
         #endif
-        if next.kind == .timePicker { focus(next, field: 0) }
-        else if Field.takes(next) { focus(next) }
+        if next.kind == .timePicker || Field.takes(next) { _ = focus(next, selectAll: selectAll, traversing: true) }
         else {
             focus(nil)
             hostFocusTarget = next
