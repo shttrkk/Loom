@@ -65,24 +65,6 @@ package struct LoomScrollPin {
         loom_pin_target(offset, maxBefore, scroll.furthestScrollOffset, scroll.elasticOffsets, scroll.startsAtRight, rows[index].y, y)
     }
 
-    var drift: CGFloat? {
-        rows.compactMap { pin in place(of: pin).map { $0 - pin.y } }.min { abs($0) < abs($1) }
-    }
-
-    func at(_ offset: CGFloat) -> LoomScrollPin {
-        guard offset != self.offset else { return self }
-        var pin = LoomScrollPin(scroll, held: held)
-        pin.rows = rows
-        return pin
-    }
-
-    mutating func restore(excluding moved: Set<ObjectIdentifier> = []) -> Bool {
-        guard takesRows, let (index, y) = survivor(excluding: moved) else { return false }
-        scroll.settleScroll(at: target(keeping: index, at: y))
-        rows = [rows[index]]
-        return true
-    }
-
     private func place(of pin: (row: Element, list: Element, y: CGFloat)) -> CGFloat? {
         guard let (scroll, top) = pin.list.listPlace, scroll === self.scroll else { return nil }
         if pin.row === pin.list { return top + pin.list.totalHeight }

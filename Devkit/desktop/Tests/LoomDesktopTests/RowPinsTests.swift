@@ -512,4 +512,76 @@ final class RowPinsTests: XCTestCase {
         }
         XCTAssertNil(try Pair(Self.days).page.painter.wake)
     }
+
+    func testPinnedTwinsAnd300RowScrollKeepExactPlacementAndHits() throws {
+        let was = (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel)
+        defer { (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel) = was }
+        (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel) = (true, true, false)
+        let rows300 = Self.rows.replacingOccurrences(of: "40", with: "300")
+        let pins30 = """
+        state extra = false
+        ZStack(alignment: .topLeading) {
+            for day in range(30) key day { Rect().frame(height: 20).fillWidth().onTap { emit("day", day) }.rowPin(id: "d\\(day)", from: day * 10, to: day * 10 + 9, line: 8).id("d\\(day)") }
+            for twin in range(2) key twin { Rect().frame(width: 40, height: 20).offset(x: 40 + 50 * twin).rowPin(id: "twin", from: 4).id("tw\\(twin)") }
+            if extra { Rect().frame(height: 20).fillWidth().rowPin(id: "extra", from: 2, line: 8).id("extra") }
+        }.fillWidth().fillHeight()
+        """
+        let pair = try Pair(pins30, over: rows300), p = CGPoint(x: 50, y: 80)
+        pair.pins.passesThroughNonInteractive = true
+        pair.page.move(p, held: false)
+        pair.frame()
+        for _ in 0..<20 {
+            XCTAssertTrue(pair.page.scroll(p, dx: 0, dy: -40, precise: false))
+            pair.frame()
+        }
+        check(pair.tops(["d1", "tw0", "tw1"]), [8, -570, -570])
+        var tapped: [Value] = []
+        pair.pins.emitted = { _, args in tapped = args; return true }
+        pair.page.click(CGPoint(x: 50, y: 12))
+        XCTAssertEqual(tapped, [.int(1)])
+        pair.pins.runtime.set("extra", .bool(true))
+        pair.frame()
+        check(pair.tops(["extra", "d1"]), [-670, 8])
+    }
+
+    func testRowCacheDoesNotRecollectKeysAcrossScrollSteps() throws {
+        var keyCalls = 0
+        let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Count", functions: [LoomFunction("key", ["x"], kind: .pure, access: .public, summary: "Key")])])
+        libraries.implement("probe.key") { args in keyCalls += 1; return args.first ?? .null }
+        let document = try LoomCompiler.compile("""
+        import probe
+        state rows = range(40)
+        state salt = 0
+        ScrollView { List(spacing: 0) { for row in rows key probe.key(row + salt) { Rect().frame(height: 50).fillWidth() }.rowHeight(50) } }.fillWidth().fillHeight()
+        """, libraries: libraries)
+        let screen = try Screen(document: document, title: "", size: Self.size, state: [:], libraries: libraries), runtime = screen.runtime
+        func layout() { _ = runtime.flush(); XCTAssertTrue(screen.session.engine.placePage(runtime, in: Self.size)) }
+        layout()
+        let scroll = try XCTUnwrap(runtime.root.firstScrollDescendant)
+        var cache = LoomRowPinState().rowCache
+        func readRows() throws -> (rows: LoomPinRows, calls: Int) {
+            let before = keyCalls
+            return (try XCTUnwrap(cache.rows(of: scroll, in: runtime)), keyCalls - before)
+        }
+        XCTAssertEqual(try readRows().calls, 40)
+        runtime.set("rows", .list(([0, 1, 2, 4, 3] + Array(5..<40)).map(Value.int)))
+        layout()
+        let swapped = try readRows()
+        XCTAssertEqual(swapped.calls, 40)
+        XCTAssertEqual([swapped.rows.index(of: .int(3)), swapped.rows.index(of: .int(4))], [4, 3])
+        var scrollKeyCalls = 0
+        for offset in stride(from: 0, through: 1700, by: 20) {
+            scroll.settleScroll(at: CGFloat(offset))
+            layout()
+            let read = try readRows()
+            scrollKeyCalls += read.calls
+            XCTAssertEqual([read.rows.index(of: .int(3)), read.rows.index(of: .int(4))], [4, 3])
+        }
+        XCTAssertEqual(scrollKeyCalls, 0)
+        runtime.set("salt", .int(10))
+        layout()
+        let salted = try readRows()
+        XCTAssertEqual(salted.calls, 40)
+        XCTAssertEqual([salted.rows.index(of: .int(13)), salted.rows.index(of: .int(14))], [4, 3])
+    }
 }

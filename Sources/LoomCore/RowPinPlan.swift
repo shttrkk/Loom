@@ -173,7 +173,7 @@ public struct LoomRowPinScrollState {
 }
 
 public struct LoomRowPinRowCache {
-    private var keys: (list: ObjectIdentifier, generation: Int, count: Int, rows: [Value: Int])?
+    private var keys: (list: ObjectIdentifier, instance: UInt64?, change: Int, listGeneration: Int, count: Int, rows: [Value: Int])?
     private var stale = false
 
     public mutating func reset() { stale = true }
@@ -184,9 +184,9 @@ public struct LoomRowPinRowCache {
             let offsets = list.rowOffsets, heights = list.rowHeightList
             guard offsets.count == list.rowCount, heights.count == list.rowCount else { return nil }
             let id = ObjectIdentifier(list)
-            if stale || keys?.list != id || keys?.generation != runtime.childGeneration || keys?.count != list.rowCount {
+            if stale || keys?.list != id || keys?.instance != list.scrollInstance || keys?.change != runtime.changeCount || keys?.listGeneration != runtime.lazyListGeneration || keys?.count != list.rowCount {
                 let rows = Dictionary(runtime.rowKeys(list).enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-                keys = (id, runtime.childGeneration, list.rowCount, rows)
+                keys = (id, list.scrollInstance, runtime.changeCount, runtime.lazyListGeneration, list.rowCount, rows)
                 stale = false
             }
             return LoomPinRows(offsets: offsets, heights: heights, origin: origin, indices: keys?.rows ?? [:])
@@ -255,7 +255,6 @@ public struct LoomRowPinPlan {
 
     public func shift(_ placement: Placement, origin: CGFloat, own: CGFloat, rowTop: CGFloat) -> CGFloat { placement.shift + origin - own - rowTop }
     public func top(_ item: Item, at offset: CGFloat) -> CGFloat { item.pin.placement(offset, 1, viewport, item.leading).top }
-    public func isAway(_ item: Item, at offset: CGFloat) -> Bool { item.pin.placement(offset, 1, viewport, item.leading).away }
     public func isHeld(_ item: Item, at offset: CGFloat) -> Bool { item.pin.placement(offset, 1, viewport, item.leading).held }
 
     public func glide(_ item: Item, times: [TimeInterval], offsets: [CGFloat], from offset: CGFloat) -> (times: [TimeInterval], values: [CGFloat]) {

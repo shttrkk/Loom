@@ -120,11 +120,6 @@ public struct LoomRuntimeFault: Codable, Hashable, CustomStringConvertible {
 }
 
 public final class LoomEvaluationProbe {
-    public enum Fault: String {
-        case instructionLimit = "expression instruction limit"
-        case stackLimit = "expression stack limit"
-    }
-
     struct Count {
         var calls = 0, evaluations = 0
         var own: UInt64 = 0, total: UInt64 = 0
@@ -133,18 +128,6 @@ public final class LoomEvaluationProbe {
     private(set) var counts: [Int: Count] = [:]
     public private(set) var evaluationCount = 0
     private(set) var evaluationNanos: UInt64 = 0
-
-    func evaluate(_ page: LoomRustSession, _ expr: Int32, _ locals: [Value]) -> Value {
-        let start = LoomTraceClock.uptimeNanoseconds()
-        guard var reply = page.request([.string("evalProfile"), .int(Int(expr)), .list(locals)]),
-              let result = reply.value() else { return .null }
-        if reply.isAtEnd {
-            let elapsed = LoomTraceClock.uptimeNanoseconds() &- start
-            add(Int(expr), calls: 1, evaluations: 1, own: elapsed, total: elapsed)
-            evaluationNanos &+= elapsed
-        } else { read(&reply) }
-        return result
-    }
 
     func read(_ reply: inout LoomRustReader) {
         if let nanos = reply.integer(8) {
@@ -245,33 +228,6 @@ public final class LoomProfiler {
         rows.sort { $0.selfMs != $1.selfMs ? $0.selfMs > $1.selfMs : $0.calls > $1.calls }
         return Report(label: label, evaluations: probe.evaluationCount, functionCalls: functionCalls,
                       evaluationMs: Double(probe.evaluationNanos) / 1_000_000, rows: rows)
-    }
-
-    public func trace(_ fault: LoomEvaluationProbe.Fault, frames exprs: [Int32], arguments: [[Value]], document: Document, redactor: LoomRedactor) -> LoomRuntimeFault {
-        let owners = Self.owners(document)
-        var frames: [LoomTraceFrame] = []
-        for (n, e) in exprs.enumerated() {
-            let symbol = document.symbols?.exprs[e] ?? Self.expressionSymbol(e, document: document, owners: owners)
-            let values = n < arguments.count ? arguments[n].map { Self.describe(redactor.value($0)) } : []
-            frames.append(LoomTraceFrame(name: symbol.name, kind: symbol.kind, site: symbol.site, arguments: values))
-            if n == exprs.count - 1, let owner = owners[e] {
-                for call in document.symbols?.componentChain(ofNode: owner.node) ?? [] {
-                    frames.append(LoomTraceFrame(name: call.name, kind: .component, site: call.site))
-                }
-            }
-        }
-        return LoomRuntimeFault(message: fault.rawValue, frames: frames)
-    }
-
-    public static func describe(_ value: Value) -> String {
-        let text: String
-        switch value {
-        case .null: text = "null"
-        case let .string(s): text = "\"" + s + "\""
-        default: text = value.text
-        }
-        guard text.count > 60 else { return text }
-        return String(text.prefix(57)) + "…"
     }
 
     struct Owner {
