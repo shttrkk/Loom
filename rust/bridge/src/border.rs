@@ -6633,6 +6633,26 @@ mod tests {
     }
 
     #[test]
+    fn row_lift_displaces_the_plate_and_its_views() {
+        let shift = loom_lift_shift(40., 120., 15., 90.);
+        assert_eq!((shift.x, shift.y), (25., 30.));
+        let origin = loom_lift_shift(100., 200., shift.x, shift.y);
+        assert_eq!((origin.x, origin.y), (75., 170.));
+    }
+
+    #[test]
+    fn row_lift_covers_the_slots() {
+        let frames = [
+            ControlRect { x: 10., y: 20., width: 30., height: 10. },
+            ControlRect { x: 25., y: 5., width: 40., height: 50. },
+        ];
+        let empty = loom_lift_extent(frames.as_ptr(), 0);
+        assert_eq!((empty.x, empty.y), (f64::INFINITY, f64::INFINITY));
+        let rect = loom_lift_extent(frames.as_ptr(), frames.len());
+        assert_eq!((rect.x, rect.y, rect.width, rect.height), (10., 5., 55., 50.));
+    }
+
+    #[test]
     fn tab_reorder_keeps_the_selection_if_either_endpoint_is_gone() {
         for (source, destination, moved) in [(0, 2, 0), (3, 1, 2)] {
             assert_eq!(loom_tab_reordered_index(1, source, destination, 4), moved);

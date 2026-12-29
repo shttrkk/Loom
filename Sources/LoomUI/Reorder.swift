@@ -2,6 +2,11 @@ import CLoomBridge
 import LoomCore
 import LoomCoreAnimationCA
 
+private func shifted(_ point: CGPoint, by offset: CGPoint) -> CGPoint {
+    let shift = loom_lift_shift(point.x, point.y, offset.x, offset.y)
+    return CGPoint(x: shift.x, y: shift.y)
+}
+
 final class LoomLift {
     let host: LoomRaisedView
     var plate: CALayer { host.content }
@@ -16,13 +21,13 @@ final class LoomLift {
     }
 
     func move(to target: CGPoint, curve: LoomCurve?, key: String) {
-        let offset = ReorderLiftMath.displacement(from: plate.position, to: target)
+        let offset = shifted(plate.position, by: target)
         guard offset != .zero else { return }
         plate.position = target
         let animation = curve?.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true)
         if let animation { plate.add(animation, forKey: key) }
         for view in host.subviews {
-            view.setFrameOrigin(ReorderLiftMath.shiftedOrigin(view.frame.origin, by: offset))
+            view.setFrameOrigin(shifted(view.frame.origin, by: offset))
             if let animation {
                 if view.layer == nil { view.wantsLayer = true }
                 view.layer?.add(animation, forKey: key)
@@ -60,7 +65,12 @@ extension LoomView {
 
     func moveRange(_ fe: Element, around index: Int) -> ClosedRange<Int>? { fe.movableRange(around: index) }
 
-    func slotRect(_ group: Element) -> CGRect? { ReorderLiftMath.unionSlotRect(group.layoutChildren.map(frameInRoot)) }
+    func slotRect(_ group: Element) -> CGRect? {
+        let frames = group.layoutChildren.map(frameInRoot)
+        guard !frames.isEmpty else { return nil }
+        let r = loom_lift_extent(frames.map(LoomControlRect.init), frames.count)
+        return CGRect(x: r.x, y: r.y, width: r.width, height: r.height)
+    }
 
     func reorderMouseDown(_ p: CGPoint) {
         reorder?.holding?.cancel(); reorder = nil
@@ -125,7 +135,7 @@ extension LoomView {
     private func contentOrigin(_ container: Element) -> CGPoint {
         if let origin = rustPage?.rowContent(container) { return origin }
         var o = frameInRoot(container).origin
-        if container.kind.isScroll { o = ReorderLiftMath.shiftedOrigin(o, by: container.scrollOffset) }
+        if container.kind.isScroll { o = shifted(o, by: container.scrollOffset) }
         return o
     }
 

@@ -669,7 +669,7 @@ final class GlassTests: DesktopTextTestCase {
             let rest = paint(screen, at: 1)
             screen.down(CGPoint(x: 30, y: 75), button: 0, clicks: 1, modifiers: 0)
             screen.move(CGPoint(x: 30, y: 180), held: true)
-            XCTAssertEqual(screen.reorder?.drag.phase, .dragging)
+            XCTAssertTrue(screen.isReordering)
             screen.painter.holdsContent = apart
             let lifted = paint(screen, at: 2, apart: apart)
             if !grouped { XCTAssertEqual(try XCTUnwrap(lifted.last).minY, rest[1].minY + 105, accuracy: 1) }
@@ -685,7 +685,7 @@ final class GlassTests: DesktopTextTestCase {
         let held = try XCTUnwrap(screen.painter.swells.values.first)
         XCTAssertTrue(held.press.pressed)
         screen.move(CGPoint(x: 200, y: 120), held: true)
-        XCTAssertEqual(screen.reorder?.drag.phase, .dragging)
+        XCTAssertTrue(screen.isReordering)
         XCTAssertFalse(held.press.pressed)
 
         let lift = Screen.reportsLift
@@ -730,9 +730,9 @@ final class GlassTests: DesktopTextTestCase {
         time = 0
         let screen = try reorderList(false, #"Segments(titles: ["One", "Two"], binding: $tab, glassSize: "xl")"#, hold: true)
         screen.down(CGPoint(x: 200, y: 25), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertNil(screen.reorder)
+        XCTAssertFalse(screen.rustHoldsRow)
         screen.up(CGPoint(x: 200, y: 25), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertNil(screen.reorder)
+        XCTAssertFalse(screen.rustHoldsRow)
     }
 
     func testGlassBehindChangingTextIsNotRebuilt() throws {

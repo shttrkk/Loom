@@ -139,14 +139,6 @@ extension Painter {
             for child in ordered(e) {
                 let s = child.style
                 if s.hidden { continue }
-                var t = t
-                if let reorder, reorder.drag.isActive {
-                    if child === reorder.row { continue }
-                    if child.parent === reorder.loop {
-                        let shift = reorder.slide(of: child, at: time)
-                        t = t.moved(Double(shift.x), Double(shift.y))
-                    }
-                }
                 if child.kind.isTransparent {
                     collect(child, t, factor, inheritedPress: inheritedPress)
                     continue

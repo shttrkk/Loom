@@ -92,7 +92,7 @@ extension Screen {
         return parent.underPointer.prefix(place + 1).contains(where: \.aimsTooltip)
     }
 
-    var showsTooltip: Bool { !isTooltipTaken && painter.pressed == nil && gestures.drag?.active != true && painter.reorder?.drag.isActive != true && painter.textDrag?.isActive != true }
+    var showsTooltip: Bool { !isTooltipTaken && painter.pressed == nil && gestures.drag?.active != true && !isReordering && painter.textDrag?.isActive != true }
 
     func aimTooltip(at p: CGPoint?) {
         let point = RenderWindows.isActive && showsTooltip ? p : nil
@@ -202,11 +202,9 @@ extension Screen {
 
     public func liftHeldRow() {
         if let pressedChild { return pressedChild.liftHeldRow() }
-        guard let reorder, reorder.drag.hold, !reorder.drag.isActive, reorder.drag.finishHold() else { return }
-        reorder.cancelHold?()
-        if liftRow(reorder), rustHoldsRow {
-            let p = gestures.pressedPoint
-            hostedPointer([[.int(12), .double(p.x), .double(p.y), .bool(true)]], at: p, modifiers: 0)
-        }
+        guard rustHoldsRow, !isReordering else { return }
+        let p = gestures.pressedPoint
+        hostedPointer([[.int(12), .double(p.x), .double(p.y), .bool(true)]], at: p, modifiers: 0)
+        if isReordering { clearRowPress() }
     }
 }

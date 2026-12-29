@@ -130,8 +130,6 @@ public final class Painter {
     var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> (() -> [InlineEmoji.Picture?])?)?
     private var shownEmoji: InlineEmoji?
     var found: [ObjectIdentifier: [FoundMark]] = [:]
-    var reorder: Reorder?
-    private var liftedCanvas: Canvas?
     var holdsRaised = false
     private(set) var scrollPlanes: Set<RaisedPlane> = []
     var overMedia: [ObjectIdentifier: Element] = [:]
@@ -162,7 +160,6 @@ public final class Painter {
         let opacity: Double
         var plane = RaisedPlane.view
     }
-    private var hidesDividers = false
     private var isCalm = false
     private var isSettled = true
     private var skipsContainers = false
@@ -354,12 +351,11 @@ public final class Painter {
         tilts.begin(at: time, reducesMotion: reducesMotion)
         defer { tilts.end() }
         cubes.begin(at: time)
-        animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         let exact = followed?.hostRules.fractionalFrameIDs ?? []
         exactFrames = exact
         watch?.begin(at: time)
         defer { watch?.end() }
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && fieldDrop == nil && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && textDrag?.isActive != true && fieldDrop == nil && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
         if let trust = followed?.runtime.trust { limits = LoomLimits.of(trust) }
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, blurLimit: limits.blur, order: { self.ordered($0) })
         if prepareExternalGlassPresses(in: root) { again(Self.glassFrame) }
@@ -367,7 +363,7 @@ public final class Painter {
             isCalm = false
             again(1.0 / 60)
         }
-        skipsContainers = reusesChildren && !holdsContent && transitions.isEmpty && rowMoves.isEmpty && reorder == nil && bodies == nil && confetti == nil && externalGlassPresses.isEmpty
+        skipsContainers = reusesChildren && !holdsContent && transitions.isEmpty && rowMoves.isEmpty && bodies == nil && confetti == nil && externalGlassPresses.isEmpty
         turnedSparks = TurnedSparks()
         mediaPlayers.begin(at: time, inActiveWindow: glass.keyWindow())
         let bounds = CGRect(origin: .zero, size: size)
@@ -376,11 +372,9 @@ public final class Painter {
         canvas.fill(bounds, background)
         beginGlass()
         let look = look(root)
-        liftedCanvas = nil
         hold(on: canvas)
         front = holdsContent ? (root, canvas) : nil
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds.lowered(by: below)).shared(visible)) }
-        liftRow()
         if !effectClocks.isEmpty { effectClocks = effectClocks.filter { $0.value.isNeeded } }
         let oldest = oldestTurn
         if particleOverlays.values.contains(where: { $0.turn < oldest }) {
@@ -537,7 +531,6 @@ public final class Painter {
             heldClips = part.clips
             draw(part, through: part.clips[...])
         }
-        liftRow()
     }
 
     func hold(on canvas: Canvas) {
@@ -565,8 +558,8 @@ public final class Painter {
 
     func picture(_ e: Element, on canvas: Canvas) {
         let look = look(e), size = e.layerFrame.size, bounds = CGRect(origin: .zero, size: size)
-        let kept = (bendCapture, blurDepth, maskOwner, shaded, isGuarded, hidesDividers), outer = (wake, paced)
-        (bendCapture, blurDepth, maskOwner, shaded, isGuarded, hidesDividers) = (.idle, 0, nil, nil, false, false)
+        let kept = (bendCapture, blurDepth, maskOwner, shaded, isGuarded), outer = (wake, paced)
+        (bendCapture, blurDepth, maskOwner, shaded, isGuarded) = (.idle, 0, nil, nil, false)
         var asked = outer
         (framed ?? { [self] in betweenFrames(embed: nil, $0) }) { [self] in
             (wake, paced) = (nil, nil)
@@ -574,7 +567,7 @@ public final class Painter {
             compose(e, look, shown, canvas, bounds, radii, resting: canvas.place, Area(bounds))
             asked = (wake, paced)
         }
-        (bendCapture, blurDepth, maskOwner, shaded, isGuarded, hidesDividers) = kept
+        (bendCapture, blurDepth, maskOwner, shaded, isGuarded) = kept
         [asked.0, asked.1].compactMap { $0 }.forEach(pace)
     }
 
@@ -701,9 +694,9 @@ public final class Painter {
     }
 
     private func gather(_ e: Element, into siblings: inout [Element], cutting: Bool) {
-        let lifted = reorder.flatMap { $0.drag.isActive ? $0.loop : nil }, pinned = pin(around: e)
+        let pinned = pin(around: e)
         for c in e.children where pinned?.moves(c) != true && look(c).isShown(cutting: cutting) && e.hostsChosenAlternative(c) {
-            if !c.kind.isTransparent || c.style.zIndex != 0 || c === lifted || e === lifted { siblings.append(c) } else { gather(c, into: &siblings, cutting: cutting) }
+            if !c.kind.isTransparent || c.style.zIndex != 0 { siblings.append(c) } else { gather(c, into: &siblings, cutting: cutting) }
         }
     }
 
@@ -902,10 +895,6 @@ public final class Painter {
             }
             return
         }
-        if let reorder, reorder.drag.isActive {
-            if e === reorder.container { gap(reorder, canvas) }
-            if e === reorder.loop { return drawRows(reorder, canvas, visible) }
-        }
         defer { drawPinned(pins(in: e), canvas, visible) }
         defer { drawLeaving(transitions.leaving(lastIn: e), of: e, canvas, visible) }
         guard mayHoldCut(e), holdsCut(e) else {
@@ -960,19 +949,6 @@ public final class Painter {
         strips.removeSubrange(scrolled...)
     }
 
-    private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
-        for (row, look) in shownChildren(reorder.loop) {
-            if row === reorder.row {
-                liftedCanvas = canvas.unturned
-            } else {
-                var slid = canvas
-                let shift = reorder.slide(of: row, at: time)
-                slid.t = canvas.t.moved(Double(shift.x), Double(shift.y))
-                draw(row, look, slid, visible)
-            }
-        }
-    }
-
     private enum BendCapture {
         case idle, active, cancelled
     }
@@ -987,7 +963,6 @@ public final class Painter {
     private var isCopying = false
 
     public func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false, isLeaving: Bool = false) {
-        if hidesDividers, e.kind == .divider { return }
         if drawsGone, !isBetweenFrames && animations.isTaken(e) || !isLeaving && transitions.lifts(e) { return }
         var canvas = canvas
         if canvas.isExact || !exactFrames.isEmpty { canvas.isExact = exactFrames.contains(e.style.id) }
@@ -1509,41 +1484,6 @@ public final class Painter {
         }
     }
 
-    private func plate(_ reorder: Reorder) -> RowDrag.Plate<Ink>? {
-        reorder.plate(otherwise: palette.ink(.token("background"), "background")) { palette.ink($0) }
-    }
-
-    private func card(_ reorder: Reorder) -> (rect: CGRect, radii: Radii)? {
-        guard let card = reorder.roundedCard, let back = Self.content(reorder.container, bodies, scrollPaths).inverse else { return nil }
-        return (Self.window(card, bodies, scrollPaths).then(back).bounds(CGRect(origin: .zero, size: card.frame.size)), Radii(card.style, card.frame.size))
-    }
-
-    private func gap(_ reorder: Reorder, _ canvas: Canvas) {
-        if reorder.isMoving(at: time) { again(0) }
-        guard let ink = plate(reorder)?.gap?.color else { return }
-        let shift = reorder.gapSlide(at: time), slot = reorder.slot.offsetBy(dx: shift.x, dy: shift.y)
-        guard let card = card(reorder) else { return canvas.fill(slot, ink) }
-        canvas.clipping(card.rect, card.radii) { $0.fill(slot, ink) }
-    }
-
-    private func liftRow() {
-        guard let reorder, var canvas = liftedCanvas else { return }
-        liftedCanvas = nil
-        let slot = reorder.slot, at = reorder.position(at: time), plate = plate(reorder), corners = reorder.cornersSlide(at: time)
-        canvas.clips = []
-        canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
-        func body(_ canvas: Canvas) {
-            if let plate { canvas.fill(slot, plate.color) }
-            hidesDividers = true
-            drawChildren(reorder.row, canvas, Area(window))
-            hidesDividers = false
-        }
-        canvas.clipping(slot, Radii()) { inner in
-            guard plate != nil, let card = card(reorder) else { return body(inner) }
-            inner.clipping(card.rect.offsetBy(dx: corners.x, dy: corners.y), card.radii, body)
-        }
-    }
-
     private func rest(of e: Element) -> Animations.Rest {
         Animations.Rest(frame: e.layerFrame, stamp: e.styleStamp, palette: type.generation, pressed: pressLook === e, hovered: hoverColored === e, rightToLeft: e.rightToLeft, mirrored: e.mirroredInParent)
     }
@@ -1603,7 +1543,7 @@ public final class Painter {
     private func moveRows(_ update: LoomAnimatedUpdate) {
         let duration = update.curve.delay + update.curve.duration
         if !update.lifted.isEmpty, moveBackdrop != nil { rowMoves.lift(update.lifted, duration: duration) }
-        guard !update.fades.isEmpty, reorder == nil else { return }
+        guard !update.fades.isEmpty else { return }
         for part in update.fades.flatMap({ $0.leaving.map(\.element) + $0.coming }) { animations.forget(part) }
         rowMoves.fade(update.fades, along: update.curve)
     }

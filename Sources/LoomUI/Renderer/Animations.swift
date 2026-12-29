@@ -812,7 +812,6 @@ final class Animations {
     private var mediaOffset = 0.0
     private var tail = 0.0
     private var pace: Pace?
-    weak var reordered: Element?
     var holdsStill: ((Element) -> Bool)?
     var pausedLoops: () -> ((Element) -> Bool)? = { nil }
     private var pausesHere: ((Element) -> Bool)?
@@ -1126,8 +1125,8 @@ final class Animations {
         if owns(e) { motion.lent = !own && (curve != nil || motion.lent && motion.running) }
         let keeps = motion.lent && !lands
         let center = CGPoint(x: rest.frame.midX, y: rest.frame.midY)
-        let arrives = motion.arrival == paint, slides = reordered != nil && e.layoutParent === reordered
-        if !arrives, slides || scrolled.moved && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
+        let arrives = motion.arrival == paint
+        if !arrives, scrolled.moved, (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
         if !arrives, scrolled.carry != .zero, !motion.origin.isNear(rest.frame.origin), !isCarried(e) {
             let carried = motion.center.target + scrolled.carry
             motion.center.carry(to: carried.isNear(center) ? center : carried)

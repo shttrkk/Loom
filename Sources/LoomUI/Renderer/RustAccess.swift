@@ -30,7 +30,7 @@ extension Screen {
     func rustNodes(readsSensitive: Bool, in area: CGRect) -> [Access.Node]? {
         let protected = isReadSecretly
         guard protected || drawsRustPage && permitsCapture, let owner = hostedPage, let page = owner.handle else { return protected ? [] : nil }
-        guard reorder == nil, let inside = placement.inverse?.bounds(area) else { return [] }
+        guard !rustHoldsRow, let inside = placement.inverse?.bounds(area) else { return [] }
         guard var reader = protected ? owner.observe([.string("protectedAccess"), .double(inside.minX), .double(inside.minY), .double(inside.width), .double(inside.height)])
                 : try? LoomRustReader(loom_page_told(page, readsSensitive, inside.minX, inside.minY, inside.width, inside.height).bytes()), let revision = reader.integer(8),
               let length = reader.count(), var table = reader.slice(length), table.integer(5) == 0x063149504c, let rows = table.values(), table.isAtEnd else { return [] }

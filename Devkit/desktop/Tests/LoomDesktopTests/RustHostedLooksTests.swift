@@ -148,7 +148,7 @@ final class RustHostedLooksTests: XCTestCase {
                 }
                 if steps == 60 {
                     XCTAssertEqual(screen.runtime.value(of: "log"), .string(moves))
-                    XCTAssertNil(screen.reorder)
+                    XCTAssertFalse(screen.rustHoldsRow)
                 }
                 return picture
             }
