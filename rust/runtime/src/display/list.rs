@@ -1364,18 +1364,20 @@ impl PageLayout {
         roams |= !hidden && (self.movers.covers(e) || effects.is_some_and(|effects| effects.roams()));
         if !roams && !transparent && sides != NOWHERE {
             if let Some(effects) = effects {
-                let spread = effects.spread();
-                (sides, drawn) = (widened(sides, spread), widened(drawn, spread));
+                (sides, drawn) = self.widen_effects_reach(e, kind, frame, sides, drawn, effects);
             }
             if !self.poses.is_empty() && let Some(pose) = self.posed(e, frame) {
                 let posed = |sides| joined(sides, around(pose.bounds(framed(sides))));
-                (sides, drawn) = (posed(sides), posed(drawn));
+                (sides, drawn) = (posed(sides), if drawn == NOWHERE { NOWHERE } else { posed(drawn) });
             }
         }
-        let still = match (roams, far) {
-            (false, _) => sides,
-            (true, true) => EVERYWHERE,
-            (true, false) => self.still(e, sides, still),
+        let (still, drawn) = match (roams, far) {
+            (false, _) => (sides, drawn),
+            (true, true) => (EVERYWHERE, drawn),
+            (true, false) => {
+                let [still, drawn] = self.still_bounds(e, sides, drawn, still);
+                (still, drawn)
+            }
         };
         self.layout.tree.has_reached = true;
         let node = self.layout.tree.m(e);
@@ -1383,6 +1385,45 @@ impl PageLayout {
         let only_moved = std::mem::take(&mut node.only_moved) && !self.movers.motions.contains_key(&e);
         let scene_seen = if only_moved { self.reaches[e as usize].scene_seen } else { NIL };
         self.reaches[e as usize] = Reach { sides, drawn, still, layered, ordered, stirs: None, seen: NIL, scene_seen, nap: NIL };
+    }
+
+    #[inline(never)]
+    pub(super) fn own_reach(&self, e: u32, kind: Kind, frame: Frame, effects: &super::Effects) -> [f32; 4] {
+        if empty(frame) {
+            let draws_empty = kind == Kind::InfiniteProgress
+                || effects.slider().is_some_and(super::slider::Slider::is_linear);
+            if draws_empty || self.holds_ring(e) {
+                widened(around(frame), 60.0)
+            } else {
+                around(frame)
+            }
+        } else {
+            let margin = crate::layout::slides::ink_margin(kind, frame);
+            margin.map_or(around(frame), |margin| widened(around(frame), margin))
+        }
+    }
+
+    #[inline(never)]
+    fn widen_effects_reach(
+        &self,
+        e: u32,
+        kind: Kind,
+        frame: Frame,
+        sides: [f32; 4],
+        mut drawn: [f32; 4],
+        effects: &super::Effects,
+    ) -> ([f32; 4], [f32; 4]) {
+        let drawn_spread = effects.drawn_spread();
+        let own_spread = effects.spread().max(drawn_spread);
+        let base = self.own_reach(e, kind, frame, effects);
+        let sides = joined(widened(sides, drawn_spread), widened(base, own_spread));
+        if drawn != NOWHERE {
+            drawn = widened(drawn, drawn_spread);
+        }
+        if effects.may_draw_empty() {
+            drawn = joined(drawn, widened(base, own_spread));
+        }
+        (sides, drawn)
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

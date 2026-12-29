@@ -1738,6 +1738,22 @@ impl Effects {
         self.spread() - 60.0 + 3.0 * self.plain_shadow + shadow
     }
 
+    pub(crate) fn may_draw_empty(&self) -> bool {
+        self.is_impure()
+            || self.missing != 0
+            || self.path().is_some()
+            || self.extra.as_deref().is_some_and(|e| e.text_path.is_some())
+    }
+
+    pub(crate) fn drawn_spread(&self) -> f64 {
+        let reach = self.ink_reach();
+        if self.may_draw_empty() {
+            self.spread().max(reach)
+        } else {
+            reach
+        }
+    }
+
     pub(crate) fn roams(&self) -> bool {
         self.motions.is_some() || self.strays()
     }

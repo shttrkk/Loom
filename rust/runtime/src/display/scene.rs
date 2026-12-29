@@ -2541,7 +2541,11 @@ impl Traversal<'_> {
             && (!page.only_wraps(e, kind) || kind == Kind::Group && into.has_saved_row(page, e))
         {
             let &Reach { sides, drawn, still, .. } = page.reached(e, 0);
-            let [sides, drawn] = if roams { [still; 2] } else { [sides, drawn] }.map(|sides| sides.map(f64::from));
+            let [sides, drawn] = if roams {
+                if still == super::list::EVERYWHERE { [still; 2] } else { [still, drawn] }
+            } else {
+                [sides, drawn]
+            }.map(|sides| sides.map(f64::from));
             let content = if kind.transparent() { scope.origin } else { [scope.origin[0] + own.x, scope.origin[1] + own.y] };
             let vx = scope.clip.x - scope.origin[0];
             let vy = scope.clip.y - scope.origin[1];

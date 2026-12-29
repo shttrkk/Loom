@@ -91,7 +91,7 @@ impl PageLayout {
         naps.skipped = 0;
     }
 
-    pub(super) fn still(&self, e: u32, sides: [f32; 4], mut still: [f32; 4]) -> [f32; 4] {
+    pub(super) fn still_bounds(&self, e: u32, sides: [f32; 4], mut drawn: [f32; 4], mut still: [f32; 4]) -> [[f32; 4]; 2] {
         let node = self.layout.tree.n(e);
         let effects = self.effects.get(&e);
         let transparent = node.kind.transparent();
@@ -105,19 +105,48 @@ impl PageLayout {
             pose.rotation % 180.0 != 0.0 || self.layout.right_to_left && pose.offset[0] != 0.0
         });
         if unbounded || strays || self.movers.covers(e) {
-            return EVERYWHERE;
+            return [EVERYWHERE, drawn];
         }
         if !transparent {
-            still = widened(still, effects.map_or(0.0, |effects| effects.spread()));
+            if let Some(effects) = effects {
+                let drawn_spread = effects.drawn_spread();
+                let own_spread = effects.spread().max(drawn_spread);
+                let base = self.own_reach(e, node.kind, node.frame, effects);
+                still = joined(widened(still, drawn_spread), widened(base, own_spread));
+                if drawn != NOWHERE {
+                    drawn = widened(drawn, drawn_spread);
+                }
+                if effects.may_draw_empty() {
+                    drawn = joined(drawn, widened(base, own_spread));
+                }
+            }
             let keys = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref());
-            if let Some(keys) = keys.filter(|keys| keys.repeats()) {
-                still = self.cycle_bounds(e, still, keys);
-            } else if let Some(pose) = self.posed(e, node.frame) {
-                still = joined(still, around(pose.bounds(framed(still))));
+            if let Some(pose) = self.posed(e, node.frame) {
+                if !keys.is_some_and(|keys| keys.repeats()) {
+                    still = joined(still, around(pose.bounds(framed(still))));
+                }
+                if drawn != NOWHERE {
+                    drawn = joined(drawn, around(pose.bounds(framed(drawn))));
+                }
+            }
+            if let Some(keys) = keys {
+                if keys.repeats() {
+                    still = self.cycle_bounds(e, still, keys);
+                }
+                if keys.is_timed() {
+                    drawn = still;
+                } else if drawn != NOWHERE || keys.animates_size() {
+                    let base = if drawn == NOWHERE { around(node.frame) } else { drawn };
+                    drawn = self.cycle_bounds(e, base, keys);
+                }
             }
         }
         let still = widened(joined(sides, still), 1.0);
-        if still.iter().all(|side| side.is_finite()) { still } else { EVERYWHERE }
+        if !still.iter().all(|side| side.is_finite()) {
+            return [EVERYWHERE, drawn];
+        }
+        let drawn = if drawn == NOWHERE || drawn.iter().all(|side| side.is_finite()) { drawn } else { EVERYWHERE };
+        [still, drawn]
     }
 
     fn cycle_bounds(&self, e: u32, still: [f32; 4], keys: &Keyframes) -> [f32; 4] {

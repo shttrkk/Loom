@@ -722,3 +722,195 @@ fn random_offset_scrolls_and_updates_match_fresh() {
         "expected >25% kept across 2000 random offset steps, got {scroll_kept} of {scroll_cmds}"
     );
 }
+
+const ACROSS_ROWS_PAGE: &str = concat!(
+    "4c4f4f4d06001700056974656d730665646974496407656469745265760570756c736506616363656e740463617264077375",
+    "7266616365076564697465642002207208726f77206d7367200178086475726174696f6e02727805636f6c6f72076f706163",
+    "69747906726164697573017905626c61636b067265706561740a746f704c656164696e6708696e66696e6974790a6261636b",
+    "67726f756e6403040e0f1011030c130b020b11000401062803000302030403060308030a030c030e03100312031403160318",
+    "031a031c031e03200322032403260328032a032c032e03300332033403360338033a033c033e03400342034403460348034a",
+    "034c034e0203010303000401000a0101000102000f0200010106050806000505070f020000030406040003000605080e0005",
+    "06070f0005070d020001010605080c00039003010200030a060400031806020600070d0003e0030d020001010605080a0005",
+    "08020000050901020a04070d00050a02000a0205020000030e06040003000605050200000312060400030006050502000003",
+    "160604000300060509010308060003000003240b0207070b0000049a9999999999c93f0c020b0c05020000031a0604000300",
+    "060500161100071101020a01030b000368130003182c0003182d0003102b0004000000000000d03f000300040001042c0003",
+    "302d0003242b0004000000000000d03f000400061d00050d0a0003200b0003202c000388042d0003302b0004000000000000",
+    "d03f00110007110005050a0003300b0003204c000800051204000000000000d03f030c03042c0003c0042d0003302b000400",
+    "0000000000d03f0013000001030f00012601050104110007110005060a0003280b0003204d0003062c000380052d0003302b",
+    "0004000000000000d03f0013000001060f00012601060107110006110005050a0003200b0003204800080104000000000000",
+    "f03f0206030300031003002c0003b8052d0003300013000001090f0001260107010a110006110005070a0003200b00032048",
+    "01082c0003b8052d00035800130000010c0f0001260109010d020004020005140b0003880148000802060006002b00040000",
+    "00000000d03f0700010205080b0e020003020005140b000388012b0004000000000000d03f010f020003020005140b000388",
+    "012b0004000000000000d03f011010000227010028010101110d00010100030001120c00020d0005150f0005150113000002",
+    "01000300110005160114150000070000",
+);
+
+#[test]
+fn animated_rows_near_viewport_edges_are_kept_while_scrolling() {
+    let bytes = hex_bytes(ACROSS_ROWS_PAGE);
+    for (density, step) in [(1.0, 24.0), (1.25, 40.0), (1.5, 40.0)] {
+        let mut kept = Shown::open(&bytes, false);
+        let mut fresh = Shown::open(&bytes, true);
+        let grid = Grid { factor: 1.0, backing: density };
+        for shown in [&mut kept, &mut fresh] {
+            shown.grid = grid;
+            shown.page.set_native_loops(true);
+            shown.draw(0.0);
+        }
+        let mut time = 0.0;
+        let mut kept_cmds = 0usize;
+        let mut total_cmds = 0usize;
+        for turn in 0..10 {
+            time += FRAME;
+            let dy = if turn < 6 { step } else { -step };
+            for shown in [&mut kept, &mut fresh] {
+                shown.wheel(dy);
+                shown.draw(time);
+            }
+            assert_eq!(fresh.scene.kept_commands(), 0);
+            assert_scenes_match(&kept.scene, &fresh.scene, &format!("across density {density} turn {turn}"));
+            kept_cmds += kept.scene.kept_commands();
+            total_cmds += kept.scene.commands.len();
+        }
+        assert!(
+            kept_cmds * 3 > total_cmds,
+            "density {density}: expected >33% kept on nested animated rows, got {kept_cmds} of {total_cmds}"
+        );
+    }
+}
+
+#[test]
+fn random_animated_rows_scroll_edit_insert_delete_resize_theme_match_fresh() {
+    use crate::model::SlotId;
+
+    let bytes = hex_bytes(ACROSS_ROWS_PAGE);
+    let mut kept = Shown::open(&bytes, false);
+    let mut fresh = Shown::open(&bytes, true);
+    let mut items: Vec<i64> = (0..40).collect();
+    let mut next_id = 100i64;
+    let mut pulse = false;
+    let mut dark = false;
+    let densities = [1.0, 1.25, 1.5, 2.0];
+    let widths = [340.0, 380.0, 420.0, 480.0, 540.0];
+    let whole_deltas = [68.0, -68.0, 40.0, -40.0, 24.0, -24.0, 12.0, -12.0];
+    let frac_deltas = [33.3, -47.7, 1.0, -1.0, 19.4, -15.6];
+    let mut time = 0.0;
+    let mut seed = 0xd1b5_4a32_d192_ed03_u64;
+    let mut next = |limit: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % limit
+    };
+    let mut last = (0u64, Vec::new());
+    let mut scroll_kept = 0usize;
+    let mut scroll_cmds = 0usize;
+    let mut quiet_scrolls = 0usize;
+    for round in 0..2000 {
+        time += if round % 20 == 0 { 0.3 } else { FRAME };
+        let choice = next(24);
+        let is_whole_scroll = choice < 12;
+        let density_pick = densities[next(densities.len() as u64) as usize];
+        let width_pick = widths[next(widths.len() as u64) as usize];
+        let mut mutated_items = false;
+        let mut edit_pair: Option<(i64, i64)> = None;
+        let mut toggle_pulse = false;
+        let mut toggle_theme = false;
+        match choice {
+            0..=11 => {}
+            12..=14 => {}
+            15..=16 => {
+                let idx = next(items.len() as u64) as usize;
+                edit_pair = Some((items[idx], round as i64));
+            }
+            17 => {
+                if items.len() < 64 {
+                    let idx = next((items.len() + 1) as u64) as usize;
+                    items.insert(idx, next_id);
+                    next_id += 1;
+                    mutated_items = true;
+                }
+            }
+            18 => {
+                if items.len() > 14 {
+                    let idx = next(items.len() as u64) as usize;
+                    items.remove(idx);
+                    mutated_items = true;
+                }
+            }
+            19 => {}
+            20 => {
+                dark = !dark;
+                toggle_theme = true;
+            }
+            21 => {
+                pulse = !pulse;
+                toggle_pulse = true;
+            }
+            _ => {}
+        }
+        let item_inputs: Vec<Input<'_>> = if mutated_items {
+            items.iter().copied().map(Input::Int).collect()
+        } else {
+            Vec::new()
+        };
+        for shown in [&mut kept, &mut fresh] {
+            match choice {
+                0..=11 => shown.wheel(whole_deltas[choice as usize % whole_deltas.len()]),
+                12..=14 => shown.wheel(frac_deltas[((choice - 12) as usize + round) % frac_deltas.len()]),
+                15..=16 => {
+                    if let Some((id, rev)) = edit_pair {
+                        shown.session.step(&[
+                            Event::Set(SlotId(1), Input::Int(id)),
+                            Event::Set(SlotId(2), Input::Int(rev)),
+                        ]).unwrap();
+                    }
+                    if round % 2 == 0 {
+                        shown.wheel(whole_deltas[round % whole_deltas.len()]);
+                    }
+                }
+                17 | 18 if mutated_items => {
+                    shown.session.step(&[Event::Set(SlotId(0), Input::List(&item_inputs))]).unwrap();
+                }
+                19 => {
+                    shown.size.width = width_pick;
+                }
+                20 if toggle_theme => {
+                    shown.page.wear(Theme::standard(dark), &shown.session).unwrap();
+                }
+                21 if toggle_pulse => {
+                    shown.session.step(&[Event::Set(SlotId(3), Input::Bool(pulse))]).unwrap();
+                }
+                22 => {
+                    shown.grid = Grid { factor: 1.0, backing: density_pick };
+                }
+                _ => {
+                    match round % 3 {
+                        0 => shown.size.height = 420.0 + (round % 3) as f64 * 40.0,
+                        1 => shown.page.set_native_loops(round % 6 == 1),
+                        _ => shown.page.layout.right_to_left = round % 6 == 2,
+                    }
+                }
+            }
+            shown.draw(time);
+        }
+        assert_eq!(fresh.scene.kept_commands(), 0);
+        assert_scenes_match(&kept.scene, &fresh.scene, &format!("across round {round} choice {choice}"));
+        let ranges = kept.scene.kept_since(last.0);
+        for (range, at) in ranges.iter().flat_map(|range| (0..range.count).map(move |at| (range, at))) {
+            let [now, before] = [kept.scene.commands[(range.first + at) as usize], last.1[(range.before + at) as usize]];
+            assert_eq!(now.element, before.element);
+            assert_eq!(std::mem::discriminant(&now.step), std::mem::discriminant(&before.step));
+        }
+        assert!(ranges.is_sorted_by(|a, b| a.first + a.count <= b.first));
+        last = (kept.scene.turn(), kept.scene.commands.clone());
+        if is_whole_scroll {
+            quiet_scrolls += 1;
+            scroll_kept += kept.scene.kept_commands();
+            scroll_cmds += kept.scene.commands.len();
+        }
+    }
+    assert!(quiet_scrolls > 800);
+    assert!(
+        scroll_kept * 5 > scroll_cmds,
+        "expected >20% kept across 2000 random steps, got {scroll_kept} of {scroll_cmds}"
+    );
+}
