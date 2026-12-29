@@ -222,12 +222,10 @@ final class PortableTextTests: XCTestCase {
 
     private final class Backend: LoomInkBackend {
         var scenes: [LoomInkScene] = []
-        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
         func image(of scene: LoomInkScene, width: Int, height: Int, space: LoomColorSpace?, over previous: LoomPixelImage?) -> LoomPixelImage? {
             scenes.append(scene)
             return LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: [UInt8](repeating: 0, count: width * height * 4))
         }
-        func draw(_ scene: LoomInkScene, in context: LoomDrawingContext, dirtyRect: CGRect) -> Bool { false }
     }
 
     func testInkAsksTheHostForPixels() throws {

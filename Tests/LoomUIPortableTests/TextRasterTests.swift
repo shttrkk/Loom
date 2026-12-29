@@ -8,7 +8,6 @@ import XCTest
 final class TextRasterTests: XCTestCase {
     private final class Backend: LoomTextPictureBackend {
         var calls: [(texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat)] = []
-        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
 
         func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? {
             calls.append((texts, width, height, scale))
@@ -63,7 +62,6 @@ final class TextRasterTests: XCTestCase {
 
     private final class ThreadedBackend: LoomTextPictureBackend, LoomContextPictureBackend {
         var frames: [CGRect] = []
-        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
         func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? { nil }
         func image(of ink: LoomInkScene, region: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
         func image(of text: LoomHostTextLayout, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {

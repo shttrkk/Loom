@@ -13,7 +13,6 @@ public struct LoomInkScene {
 
 public protocol LoomInkBackend: LoomPictureBackend {
     func image(of scene: LoomInkScene, width: Int, height: Int, space: LoomColorSpace?, over previous: LoomPixelImage?) -> LoomPixelImage?
-    func draw(_ scene: LoomInkScene, in context: LoomDrawingContext, dirtyRect: CGRect) -> Bool
 }
 
 public final class LoomContextInk {
@@ -30,8 +29,6 @@ public final class LoomContextInk {
         resources &+= 1
         page.place(state, size, scale: 2, resources: resources)
     }
-
-    private var inkBackend: LoomInkBackend? { LoomPictureBackends.current as? LoomInkBackend }
 
     var scene: LoomInkScene {
         LoomInkScene(document: page.document, root: page.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels)
@@ -50,12 +47,12 @@ public final class LoomContextInk {
     }
 
     private func image(width: Int, height: Int, space: LoomColorSpace?, over previous: LoomPixelImage?) -> LoomPixelImage? {
-        inkBackend?.image(of: scene, width: width, height: height, space: space, over: previous)
+        (LoomPictureBackends.current as? LoomInkBackend)?.image(of: scene, width: width, height: height, space: space, over: previous)
     }
 
     @discardableResult
     public func draw(in context: LoomDrawingContext, dirtyRect: CGRect, flipped: Bool = true) -> Bool {
-        inkBackend?.draw(scene, in: context, dirtyRect: dirtyRect) == true || (context as? LoomBitmapContext)?.draw(self, dirtyRect: dirtyRect) == true
+        (context as? LoomBitmapContext)?.draw(self, dirtyRect: dirtyRect) == true
     }
 
     func picture(in visible: CGRect, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {

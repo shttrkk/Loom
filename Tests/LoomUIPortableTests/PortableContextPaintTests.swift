@@ -23,9 +23,6 @@ final class PortableContextPaintTests: XCTestCase {
     private final class Backend: LoomContextPictureBackend, LoomInkBackend {
         var texts = 0, regions: [CGRect] = [], ink: ((Int, Int) -> [UInt8])?
 
-        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
-        func draw(_ scene: LoomInkScene, in context: LoomDrawingContext, dirtyRect: CGRect) -> Bool { false }
-
         func image(of text: LoomHostTextLayout, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
             texts += 1
             let width = Int((frame.width * scale).rounded()), height = Int((frame.height * scale).rounded())

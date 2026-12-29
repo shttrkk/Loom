@@ -110,8 +110,6 @@ final class PortableThemeTests: XCTestCase {
     private final class Symbols: LoomPictureBackend {
         var asked: [LoomSymbolPicture] = []
 
-        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
-
         func image(of symbol: LoomSymbolPicture) -> LoomImage? {
             asked.append(symbol)
             guard symbol.name == "lock.fill" else { return nil }

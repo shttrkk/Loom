@@ -75,6 +75,30 @@ final class PictureSheetTests: XCTestCase {
         XCTAssertGreaterThan(hidden[16][16], 200)
     }
 
+    func testPicturePixelsMatchesReferenceOnTransparencyOneByOneAndOddWidths() throws {
+        let alphas: [UInt8] = [0, 1, 127, 128, 254, 255]
+        func blend(_ level: UInt8, _ under: UInt8, _ alpha: UInt8) -> UInt8 {
+            alpha == 0 ? under : UInt8(min(255, Int(level) + (Int(under) * (255 - Int(alpha)) + 127) / 255))
+        }
+        for (columns, rows, width, height) in [(1, 1, 1, 1), (3, 2, 3, 2), (5, 3, 5, 3), (5, 3, 3, 2), (3, 2, 5, 3)] {
+            let texels: [SIMD4<UInt8>] = (0 ..< columns * rows).map { i in
+                SIMD4<UInt8>(UInt8(truncatingIfNeeded: i * 47 + 19), UInt8(truncatingIfNeeded: i * 83 + 7), UInt8(truncatingIfNeeded: i * 29 + 11), alphas[i % 6])
+            }
+            let under: [UInt8] = (0 ..< width * height * 4).map { UInt8(($0 * 37 + 13) & 0xff) }
+            for previous in [nil as [UInt8]?, under] {
+                var expected = previous ?? [UInt8](repeating: 0, count: width * height * 4)
+                for y in 0 ..< min(rows, height) {
+                    for x in 0 ..< min(columns, width) {
+                        let t = texels[y * columns + x], at = (y * width + x) * 4
+                        for (o, c) in [t.z, t.y, t.x, t.w].enumerated() { expected[at + o] = blend(c, expected[at + o], t.w) }
+                    }
+                }
+                let actual = try XCTUnwrap(PicturePixels.picture(texels, columns: columns, rows: rows, width: width, height: height, over: previous, space: nil))
+                XCTAssertEqual(actual.pixels, expected, "\(columns)x\(rows)->\(width)x\(height) over=\(previous != nil)")
+            }
+        }
+    }
+
     func testAMissingPictureIsEmptyInsideAnApp() throws {
         let size = CGSize(width: 30, height: 30)
         for body in ["Media(\"title:topic:\")", "Image(\"title:topic:\")", "Media(\"avatar:Ann Lee\")"] {

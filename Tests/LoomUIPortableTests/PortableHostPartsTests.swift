@@ -30,8 +30,6 @@ final class PortableHostPartsTests: HeldMotionTestCase {
     }
 
     private final class SearchTextBackend: LoomTextPictureBackend {
-        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
-
         func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? {
             LoomRasterSpace.context(width: width, height: height)?.makeImage()
         }

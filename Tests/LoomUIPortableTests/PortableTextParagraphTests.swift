@@ -79,7 +79,6 @@ final class PortableTextParagraphTests: XCTestCase {
 
     private final class Backend: LoomTextPictureBackend {
         var places: [(origin: CGPoint, scale: CGFloat)] = []
-        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
 
         func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? {
             places += texts.map { ($0.origin, scale) }

@@ -30,6 +30,7 @@ public protocol LoomPictureBackend: AnyObject {
 }
 
 public extension LoomPictureBackend {
+    func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
     func image(from data: Data, size: CGSize?, scale: CGFloat) -> LoomPixelImage? { nil }
     func image(named name: String) -> LoomPixelImage? { nil }
     func image(of symbol: LoomSymbolPicture) -> LoomImage? { nil }
