@@ -1310,6 +1310,10 @@ impl PointerPage {
     fn open(source: &str) -> Self { Self::with_text(source, 0) }
 
     fn with_text(source: &str, hit: u64) -> Self {
+        Self::with_document(&motion_tests::test_document(source), hit, [100, 80], 1.)
+    }
+
+    fn with_document(document: &[u8], hit: u64, size: [usize; 2], time: f64) -> Self {
         extern "C" fn measure(hit: u64, kind: u32, request: u64, _: usize) {
             let result = match kind {
                 host::TEXT | host::PICTURE => list(&[int(80), int(24)]),
@@ -1328,10 +1332,10 @@ impl PointerPage {
             host::answer(request, Some(&[b"LPI1".to_vec(), result].concat()));
         }
         let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
-        let document = motion_tests::test_document(source);
-        let page = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(hit, measure));
-        assert_eq!(page.state, crate::DONE, "{source}");
-        let surface = list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int));
+        let page = open_hosted(Some(document), 2, Some(&config), host::Asker::new(hit, measure));
+        assert_eq!(page.state, crate::DONE);
+        let [width, height] = size;
+        let surface = list(&[int(width), int(height), num(time), int(1), int(1), int(0), int(0), int(0)]);
         ask(page.id, &[text("render"), surface, list(&[])]).unwrap();
         let revision = crate::with_page_snapshot(page.id, |snapshot| snapshot.revision).unwrap();
         assert!(super::page_presented(page.id, revision));
@@ -1460,6 +1464,57 @@ fn page_pointer_owns_magnify_and_rotate_while_dragging() {
             assert_eq!(ask(page.0, &[text("read"), int(slot)]).unwrap(), int(1), "{event} slot {slot}");
         }
     }
+}
+
+
+
+fn card_document(hex: &str) -> Vec<u8> {
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+#[test]
+fn modal_content_hits_its_transformed_frame() {
+    let document = card_document(concat!(
+        "4c4f4f4d060007000474617073066d6174726978056d6f76656408696e66696e6974790c70726573656e746174696f",
+        "6e056d6f64616c02010201050001010300000103010000030206000101000000021100050a0003500b000328540008",
+        "000606030003020301030003c801030023030030000503000200020d0005040b0003a00101000100000801050600",
+    ));
+    let page = PointerPage::with_document(&document, 0, [340, 80], 0.0);
+    let place = motion_tests::rect(page.0, "moved");
+    assert_eq!([place.width, place.height], [20.0, 40.0]);
+    let center = [place.x + place.width / 2.0, place.y + place.height / 2.0];
+    for at in [[center[0], place.y + 2.0], [center[0] - 100.0, center[1]]] {
+        page.send(0, at, &[int(1)]);
+        page.send(1, at, &[vec![0], vec![1]]);
+    }
+    assert_eq!(ask(page.0, &[text("read"), int(0)]), Some(int(1)));
+}
+
+#[test]
+fn modal_content_moves_after_tap() {
+    use super::{Input, queries::query};
+
+    let document = card_document(concat!(
+        "4c4f4f4d06000a00026f6e072366663030303003626f780a746f704c656164696e6708696e66696e69747904617265",
+        "610c70726573656e746174696f6e057769647468056d6f64616c0102070800010101000205010008040003c8010705",
+        "0003000201000500010106e8070100000102110005110005020a0003500b0003502c01003000050300020005020005",
+        "040d0005050b0003c8012303003000050601000100000800050903d80400",
+    ));
+    let page = PointerPage::with_document(&document, 0, [300, 100], 0.0);
+    page.send_at(0, [150.0, 50.0], &[int(1)], 0.0);
+    page.send_at(1, [150.0, 50.0], &[vec![0], vec![1]], 0.0);
+    let query_at = |key, arg| query(page.0, &[Input::Text(key), arg]);
+    let wake = |time| !query_at("frameWake", Input::Double(time)).unwrap_or_default().is_empty();
+    assert!(wake(0.0));
+    let midpoint = 100.0 * loom_motion::Curve::named("easeOut", 1.0, 0.0).progress(0.5);
+    for (time, expected) in [(0.0, 0.0), (0.5, midpoint), (1.0, 100.0), (1.0, 100.0)] {
+        let surface = list(&[int(300), int(100), num(time), int(1), int(1), int(0), int(0), int(0)]);
+        ask(page.0, &[text("render"), surface, list(&[])]).unwrap();
+        let reply = query(page.0, &[Input::Text("presentation"), Input::Text("box"), Input::Int(0)]).unwrap();
+        let offset = f64::from_le_bytes(reply[40..48].try_into().unwrap());
+        assert!((offset - expected).abs() <= 1e-6, "at {time}: {offset} != {expected}");
+    }
+    assert!(!wake(1.0));
 }
 
 #[test]
