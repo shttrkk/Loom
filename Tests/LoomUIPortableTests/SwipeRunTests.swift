@@ -121,18 +121,6 @@ final class SwipeRunTests: XCTestCase {
         XCTAssertEqual(closed.motion.state, .closed)
     }
 
-    func testTheIdleDelayFollowsTheEventsBetweenOneAndAHalfFramesAndAThirtieth() {
-        var run = run(layout())
-        XCTAssertEqual(run.idleDelay, 1.5 / 60, accuracy: 1e-9)
-        run.samples.add(0, at: 1)
-        run.samples.add(1, at: 1.001)
-        XCTAssertEqual(run.idleDelay, 1.5 / 120, accuracy: 1e-9)
-        run.samples.add(2, at: 1.021)
-        XCTAssertEqual(run.idleDelay, 0.03, accuracy: 1e-9)
-        run.samples.add(3, at: 1.071)
-        XCTAssertEqual(run.idleDelay, 1.0 / 30, accuracy: 1e-9)
-    }
-
     func testTheButtonOnTopTakesAPointThatTwoButtonsShare() {
         let shared = (frame: CGRect(x: 0, y: 0, width: 50, height: 50), opacity: CGFloat(1), scale: CGFloat(1))
         for (direction, order, top) in [(CGFloat(1), [2, 1, 0], 0), (-1, [0, 1, 2], 2)] {

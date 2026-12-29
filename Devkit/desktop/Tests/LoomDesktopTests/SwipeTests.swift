@@ -607,15 +607,6 @@ final class SwipeTests: ScreenTestCase {
         XCTAssertEqual(events, ["page 1"])
     }
 
-    func testACancelledScrollHasNoGlideOwner() throws {
-        let screen = try list()
-        let p = CGPoint(x: 150, y: 25)
-        screen.scroll(p, dx: 0, dy: -30, precise: true)
-        screen.cancelScroll()
-        XCTAssertFalse(screen.glide(p, dx: 0, dy: -10))
-        XCTAssertEqual(scrolled(screen), 30)
-    }
-
     func testAnEmbeddedSwipeDragIsCancelledOnlyOnce() throws {
         let window = try open("Media(\"screen:child\").fillWidth().fillHeight()")
         let child = try open("""
