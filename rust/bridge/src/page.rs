@@ -24,6 +24,7 @@ pub(crate) mod library;
 mod list_moves;
 mod measurements;
 mod media_slots;
+mod pointer_lock;
 mod queries;
 mod row_ways;
 mod offscreen;
@@ -74,6 +75,7 @@ struct LivePage {
     shown_rects: Vec<queries::ShownRect>,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
+    pointer_lock: Option<pointer_lock::LiveLock>,
     drag_revision: Option<u64>,
     editing: (Option<loom_runtime::identity::InstanceId>, u64),
     pressed_search: Option<loom_runtime::identity::InstanceId>,
@@ -147,6 +149,7 @@ impl LivePage {
             shown_rects: Vec::new(),
             audio: audio::Audio::default(),
             selection: None,
+            pointer_lock: None,
             drag_revision: None,
             editing: (None, 0),
             pressed_search: None,

@@ -17,8 +17,7 @@ public struct PointerCapture {
 public final class PointerLock {
     static var capture = RenderWindows.current.pointer
     static var hint: String? = "Press Esc to exit"
-    static var scale = 1.0
-    public private(set) static var current: PointerLock?
+    public fileprivate(set) static var current: PointerLock?
 
     public static var active: PointerLock? {
         guard let look = current, look.window === RenderWindows.current else { return nil }
@@ -29,107 +28,70 @@ public final class PointerLock {
 
     private let window = RenderWindows.current
     private weak var screen: Screen?
-    private weak var root: Screen?
-    private weak var element: Element?
     private let place: CGPoint
-    private let startedAt: Double
-    private var spot: CGPoint?
-    private var awaitsRelease = true
-    private var travel = LoomPointerLockPolicy.Travel()
 
-    private init(_ element: Element, on screen: Screen, at place: CGPoint, time: Double) {
-        (self.element, self.screen, self.place, startedAt) = (element, screen, place, time)
-        root = Array(sequence(first: screen, next: \.parent)).last
+    fileprivate init(on screen: Screen, at place: CGPoint) {
+        self.screen = screen
+        self.place = place
     }
 
-    static func begin(_ element: Element, on screen: Screen, at place: CGPoint, time: Double) -> Bool {
-        guard capture.lock() else { return false }
-        let look = PointerLock(element, on: screen, at: place, time: time)
-        current = look
-        look.report(locked: true)
-        return true
-    }
-
-    private var target: (Screen, Element)? {
-        guard let screen, let element, element.style.onLook != nil, screen.shows(element) else { return nil }
-        return (screen, element)
+    private var hostValid: Bool {
+        screen.map { RenderWindows.current.screen === $0.top && !$0.top.showsMenu && !$0.top.editing && $0.isShownInTree } == true
     }
 
     private var isValid: Bool {
-        guard Self.capture.isLocked(), let root, RenderWindows.current.screen === root, !root.showsMenu, !root.editing, let element = target?.1 else { return false }
-        return !element.style.disabled
+        hostValid && screen?.hostedPage?.observe([.string("lookLock"), .string("valid"), .bool(Self.capture.isLocked())])?.firstFlag == true
     }
 
-    private func report(locked: Bool) {
-        guard let (screen, element) = target else { return }
-        screen.look(element, travel.take().arguments(locked: locked, scale: Self.scale))
+    private func send(_ args: [Value], collects: Bool = true, reply: ((inout LoomRustReader) -> Void)? = nil) -> UInt8 {
+        let locked = Self.capture.isLocked()
+        let move = locked && collects ? Self.capture.move() : .zero
+        return screen?.hostedPage?.pointerLock(args + [.bool(locked), .double(move.width), .double(move.height)], reply: reply) ?? 0
     }
 
-    private func collect() -> Bool {
-        let move = Self.capture.move()
-        travel.add(move.width, move.height)
-        return Self.capture.isLocked()
+    private func finish(unlock: Bool) {
+        if Self.current === self { Self.current = nil }
+        if unlock { Self.capture.unlock() }
+        screen?.endScrollRoute(.ended)
+        loom_host_redraw()
     }
 
     func release() {
         guard Self.current === self else { return }
-        Self.current = nil
-        if Self.capture.isLocked() { _ = collect() }
-        Self.capture.unlock()
-        report(locked: false)
-        loom_host_redraw()
+        finish(unlock: send([.string("release")]) != 0)
     }
 
     public static func frame(scale: Double) {
-        guard current == nil || current?.window === RenderWindows.current else { return }
-        Self.scale = scale
         guard let look = active else { return }
-        guard look.collect() else { return look.release() }
-        if !look.travel.isEmpty { look.report(locked: true) }
+        let flags = look.send([.string("frame"), .double(scale), .bool(look.hostValid)])
+        if flags & 1 != 0 { look.finish(unlock: flags & 2 != 0) }
     }
 
     public func route(_ kind: UInt32, _ p: CGPoint, button: UInt32) -> CGPoint? {
-        switch kind {
-        case 0:
-            if !collect() || !travel.isEmpty { loom_host_redraw() }
-            return nil
-        case 1:
-            if LoomPointerLockPolicy.shouldReleaseOnMonitor(kind: button == 1 ? .secondaryDown : .primaryDown, keyCode: 0, hasCommand: false, hasControl: false, sameWindow: true) { release() }
-            return spot
-        case 2:
-            guard awaitsRelease else { return spot }
-            (awaitsRelease, spot) = (false, spot ?? p)
-            return nil
-        default: return nil
+        var spot: CGPoint?
+        let flags = send([.string("route"), .int(Int(kind)), .double(p.x), .double(p.y), .int(Int(button))], collects: kind == 0 || kind == 1 && button == 1) {
+            if let x = $0.double(), let y = $0.double() { spot = CGPoint(x: x, y: y) }
         }
+        if flags & 4 != 0 { finish(unlock: flags & 8 != 0) }
+        else if flags & 2 != 0 { loom_host_redraw() }
+        return spot
     }
 
-    public static func end(in window: LoomRenderWindow) {
-        guard let current, current.window === window else { return }
-        current.release()
-    }
-
+    public static func end(in window: LoomRenderWindow) { if current?.window === window { current?.release() } }
     public static func end() { current?.release() }
-
-    public static func end(on screen: Screen) {
-        guard let current, current.screen === screen else { return }
-        current.release()
-    }
-
-    public func start(at p: CGPoint) { spot = spot ?? p }
-
+    public static func end(on screen: Screen) { if current?.screen === screen { current?.release() } }
+    public func start(at p: CGPoint) { _ = screen?.hostedPage?.observe([.string("lookLock"), .string("start"), .double(p.x), .double(p.y)]) }
     public func scroll(dx: Double, dy: Double, precise: Bool) { screen?.scrollAction(at: place, dx: dx, dy: dy, precise: precise) }
-
     public func pinch(by magnification: Double, _ phase: Screen.Pinch) { screen?.pinch(place, by: magnification, phase) }
     public func twist(by degrees: Double, _ phase: Screen.Pinch) { screen?.twist(place, by: degrees, phase) }
 
     public static func takesKey(_ name: String, modifiers: UInt32) -> Bool {
         guard let look = active else { return false }
-        let key = name == "escape" ? LoomPointerLockPolicy.escapeKeyCode : 0
-        guard LoomPointerLockPolicy.shouldReleaseOnMonitor(kind: .keyDown, keyCode: key, hasCommand: modifiers & 8 != 0, hasControl: false, sameWindow: true) else { return false }
-        let root = look.root
-        look.release()
-        guard name == "escape" else { return false }
+        let flags = look.send([.string("key"), .string(name), .int(Int(modifiers))])
+        guard flags & 1 != 0 else { return false }
+        let root = look.screen?.top
+        look.finish(unlock: flags & 4 != 0)
+        guard flags & 2 != 0 else { return false }
         if RenderWindows.current.stage?.offersKey(name, modifiers: modifiers) != true { _ = root?.takes(name, modifiers: modifiers) }
         return true
     }
@@ -137,43 +99,34 @@ public final class PointerLock {
     static func holds(_ screen: Screen) -> Bool { current?.screen === screen }
 
     static func shownHint(on screen: Screen, at time: Double) -> (text: String, elapsed: Double)? {
-        let look = current.flatMap { $0.screen === screen ? $0 : nil }
-        guard let start = look?.startedAt ?? screen.captureHintStart,
-              let hint = LoomPointerLockPolicy.resolvedCaptureHint(screenHint: screen.inputCaptureHint, fallback: look == nil ? nil : hint) else { return nil }
-        let elapsed = time - start
-        return LoomCaptureHintPlan.isVisible(after: elapsed) ? (hint, elapsed) : nil
+        hintQuery(on: screen, at: time).map { ($0.text, $0.elapsed) }
     }
 
     static func paintHint(on screen: Screen, _ canvas: Canvas, at time: Double) -> Double? {
-        guard let (hint, elapsed) = shownHint(on: screen, at: time), LoomCaptureHintPlan.canShow(text: hint, width: screen.size.width) else { return nil }
-        screen.painter.paint(hint: hint, opacity: LoomCaptureHintPlan.opacity(after: elapsed), in: screen.size, on: canvas)
-        return LoomCaptureHintPlan.nextFrameDelay(after: elapsed)
+        guard let info = hintQuery(on: screen, at: time), let opacity = info.opacity, let delay = info.delay else { return nil }
+        screen.painter.paint(hint: info.text, opacity: opacity, in: screen.size, on: canvas)
+        return delay
+    }
+
+    private static func hintQuery(on screen: Screen, at time: Double) -> (text: String, elapsed: Double, opacity: Double?, delay: Double?)? {
+        guard let page = screen.hostedPage,
+              var r = page.observe([.string("lookLock"), .string("hint"), screen.inputCaptureHint.map(Value.string) ?? .null, hint.map(Value.string) ?? .null, screen.captureHintStart.map(Value.double) ?? .null, .double(time), .double(screen.size.width)]),
+              r.byte() == 1, let text = r.text(), let elapsed = r.double(), let canPaint = r.byte() else { return nil }
+        return canPaint == 1 ? (text, elapsed, r.double(), r.double()) : (text, elapsed, nil, nil)
     }
 }
 
 extension Screen {
+    var isShownInTree: Bool { parent == nil || parent?.nested.values.contains { $0 === self } == true && parent?.isShownInTree == true }
+
     func startsLook(at p: CGPoint, modifiers: UInt32) -> Bool {
-        let hint = LoomPointerLockPolicy.resolvedCaptureHint(screenHint: inputCaptureHint, fallback: PointerLock.hint)
-        guard LoomPointerLockPolicy.canBeginLock(
-            lookHandlers: runtime.lookHandlers, alreadyLocked: PointerLock.current != nil, kind: .primaryDown, hasCaptureHint: hint != nil,
-            hasDisallowedModifier: modifiers & 14 != 0, sameWindow: true, isKeyWindow: true, appActive: painter.isActive(),
-            hasModal: top.showsMenu,
-            playbackActive: true, visible: true, containsPoint: CGRect(origin: .zero, size: size).contains(p)
-        ), let e = lookTarget(at: p) else { return false }
-        return PointerLock.begin(e, on: self, at: p, time: clock.now)
-    }
-
-    func shows(_ e: Element) -> Bool {
-        guard fieldIsVisible(e) else { return false }
-        guard let parent else { return true }
-        return parent.nested.values.contains { $0 === self } && hostElement.map(parent.shows) == true
-    }
-
-    func look(_ e: Element, _ arguments: [Value]) {
-        guard let action = e.style.onLook else { return }
-        painter.followsPointer = true
-        runtime.perform(action: action, on: e, arguments: arguments)
+        guard let page = hostedPage,
+              page.observe([.string("lookLock"), .string("canBegin"), .double(p.x), .double(p.y), .double(size.width), .double(size.height), .int(Int(modifiers)), .bool(painter.isActive()), .bool(top.showsMenu), .bool(PointerLock.current != nil), inputCaptureHint.map(Value.string) ?? .null, PointerLock.hint.map(Value.string) ?? .null])?.firstFlag == true,
+              PointerLock.capture.lock() else { return false }
+        guard page.pointerLock([.string("begin"), .double(p.x), .double(p.y), .double(clock.now), .double(max(0.01, Double(painter.scale)))]) == 1 else { PointerLock.capture.unlock(); return false }
+        PointerLock.current = PointerLock(on: self, at: p)
         loom_host_redraw()
+        return true
     }
 }
 

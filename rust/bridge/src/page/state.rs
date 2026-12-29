@@ -86,11 +86,19 @@ fn changed_slots(out: &mut frame::Writer, session: &Session<'_>, before: u64) ->
     Some(())
 }
 
-pub(super) fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option<Vec<u8>> {
+pub(super) fn outcome(session: &Session<'_>, before: u64, out: frame::Writer) -> Option<Vec<u8>> {
+    outcome_effects(session, before, out, true)
+}
+
+fn outcome_effects(session: &Session<'_>, before: u64, mut out: frame::Writer, include_effects: bool) -> Option<Vec<u8>> {
     out.u32(session.animation_ms())?;
     out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
     changed_slots(&mut out, session, before)?;
-    frame::effects(&mut out, session, true)?;
+    if include_effects {
+        frame::effects(&mut out, session, true)?;
+    } else {
+        out.u32(0)?;
+    }
     Some(out.0)
 }
 
@@ -157,6 +165,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let session = snap.session;
             let before = session.revision();
             let mut drop_result = None;
+            let mut lock_result = None;
             let mut pointer_result = None;
             let mut flights = frame::Writer(Vec::new());
             let mut prefix = frame::Writer(Vec::new());
@@ -444,6 +453,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         "leave" => { live.page.drag_left(&drop, live.surface, &mut live.metrics).ok()?; false }
                         _ => return None,
                     });
+                }
+                [Input::Text("lookLock"), ref args @ ..] => {
+                    lock_result = Some(super::pointer_lock::step(live, args)?);
                 }
                 [Input::Text("projectChanges"), rows] => {
                     live.page.project_changes(projected_rows(rows)?, None).ok()?;
@@ -829,7 +841,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 prefix.count(out.0.len())?;
                 prefix.put(&out.0)?;
             }
-            let mut reply = outcome(session, before, prefix)?;
+            let mut reply = outcome_effects(session, before, prefix, lock_result.as_ref().map_or(true, |&(_, ran)| ran))?;
             if let Some((slot, fields)) = record {
                 let mut writer = frame::Writer(reply);
                 writer.count(fields.len())?;
@@ -850,6 +862,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             }
             reply.extend(flights.0);
             reply.extend(drop_result.map(u8::from));
+            if let Some((lock, _)) = lock_result {
+                reply.extend(lock);
+            }
             reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));
             if let Some((before, after, flags)) = placement {
                 for (start, end) in before.into_iter().zip(after) {

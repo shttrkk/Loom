@@ -2198,6 +2198,16 @@ impl ControlPage {
         super::drops::chain(&self.nodes, &self.targets, from, kinds)
     }
 
+    pub fn in_scroll(&self, mut index: u32) -> bool {
+        while let Some(parent) = self.nodes.get(index as usize).and_then(|n| n.parent) {
+            if self.nodes.get(parent as usize).is_some_and(|n| n.scroll_offset.is_some()) {
+                return true;
+            }
+            index = parent;
+        }
+        false
+    }
+
     pub fn drop_shield(
         &self,
         bounds: crate::model::Frame,
@@ -2212,7 +2222,8 @@ impl ControlPage {
                 continue;
             }
             if node.above_natives && super::drops::is_shielded(node, target, is_raised(index)) {
-                plan.cover(self.absolute_frame(index), target.drop_kinds);
+                let frame = self.drawn_frame(index).unwrap_or_else(|| self.absolute_frame(index));
+                plan.cover(frame, target.drop_kinds);
             }
             for range in [node.pinned_children, node.children] {
                 let edges = range.slice(&self.edges)?;

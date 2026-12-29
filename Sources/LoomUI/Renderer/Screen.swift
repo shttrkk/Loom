@@ -168,8 +168,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if hostedPage?.isMoving == true || hostedPage?.needsHostTexts == true || synced { redraw() }
         finishRustPointer(time)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, tip.palette, on: canvas) }
+        let hinting = PointerLock.paintHint(on: self, canvas, at: time)
         drawnDue = clock.next
-        if let due = [drawnDue, flights?.next].compactMap({ $0 }).min() { RenderWindows.current.wake(after: max(0, due - time)) }
+        if let due = [drawnDue, flights?.next, hinting.map { time + $0 }].compactMap({ $0 }).min() { RenderWindows.current.wake(after: max(0, due - time)) }
         return true
     }
 

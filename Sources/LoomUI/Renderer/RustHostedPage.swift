@@ -68,11 +68,28 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     func takesDrops() -> Bool { observe([.string("takesDrops")])?.firstFlag == true }
 
+    func dropShield(in bounds: CGRect, inScrolls: Bool) -> (kinds: UInt8, area: CGRect)? {
+        guard var reply = observe([.string("dropShield"), .double(bounds.minX), .double(bounds.minY), .double(bounds.width), .double(bounds.height), .bool(inScrolls)]),
+              let kinds = reply.byte(), let area = reply.rect() else { return nil }
+        return (kinds, area)
+    }
+
     func drop(_ contents: LoomDropContents, phase: String, at point: CGPoint) -> Bool {
         guard let session, settle() else { return false }
         let taken = session.drop(contents, phase: phase, at: point)
         _ = readMotion()
         return taken
+    }
+
+    func pointerLock(_ args: [Value], reply: ((inout LoomRustReader) -> Void)? = nil) -> UInt8 {
+        guard let session else { return 0 }
+        var first: UInt8 = 0
+        _ = session.accept([.string("lookLock")] + args, reply: {
+            first = $0.byte() ?? 0
+            reply?(&$0)
+        })
+        _ = readMotion()
+        return first
     }
 
     init(_ clock: Clock, _ swipes: RowSwipes) {

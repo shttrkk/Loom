@@ -3434,6 +3434,15 @@ impl<'doc> Page<'doc> {
             .and_then(|state| state.view.look_target_at(point)))
     }
 
+    pub fn look_target_valid(&mut self, id: crate::identity::InstanceId) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.look_target_state(id))
+            .is_some_and(|(_, disabled, busy, _)| !disabled && !busy))
+    }
+
     pub fn perform_look(
         &mut self,
         id: crate::identity::InstanceId,
@@ -3729,11 +3738,20 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn drop_shield(&mut self, bounds: crate::model::Frame) -> Result<Option<DropShield>> {
+        self.drop_shield_in(bounds, true)
+    }
+
+    pub fn drop_shield_in(
+        &mut self,
+        bounds: crate::model::Frame,
+        in_scrolls: bool,
+    ) -> Result<Option<DropShield>> {
         self.sync_controls()?;
-        Ok(self
-            .interaction
-            .as_ref()
-            .and_then(|state| state.view.drop_shield(bounds, |_| true)))
+        Ok(self.interaction.as_ref().and_then(|state| {
+            state
+                .view
+                .drop_shield(bounds, |index| in_scrolls || !state.view.in_scroll(index))
+        }))
     }
 
     pub fn drag_over(
