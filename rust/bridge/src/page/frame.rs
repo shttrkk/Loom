@@ -388,7 +388,7 @@ fn access_rows(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
 }
 
 pub(super) fn told(rows: &[loom_runtime::access::Told], nodes: &[loom_runtime::access::AccessNode], snapshot: loom_runtime::page::Snapshot<'_, '_>, scoped: bool, told_runs: &mut Vec<(u32, loom_text_tools::FieldTextRuns)>) -> Option<Vec<u8>> {
-    use loom_runtime::access::ToldRole;
+    use loom_runtime::access::{Allowed, ToldRole};
     let instances = snapshot.session.instances();
     let mut w = Writer(Vec::new());
     if scoped { w.u64(snapshot.revision)?; w.u32(0)?; }
@@ -416,7 +416,8 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], nodes: &[loom_runtime::a
                 && !row.value.contains('\0') && matches!(loom_runtime::layout::tree::Kind::from_code(instances[row.instance as usize].kind),
                     Some(loom_runtime::layout::tree::Kind::TextField | loom_runtime::layout::tree::Kind::TokenField | loom_runtime::layout::tree::Kind::SearchField)) {
                 fields.push(row.instance);
-                flags |= 1 << 13;
+                flags |= 1 << 17;
+                if row.is_enabled && row.allowed.has(Allowed::FOCUS) { flags |= 1 << 13; }
             }
         }
         for number in [identity, row.part.into(), row.role as i64, (row.allowed.0 | flags).into()] {

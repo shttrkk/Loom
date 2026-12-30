@@ -85,6 +85,7 @@ pub struct Place {
 
 #[derive(Clone, Default)]
 pub struct CaretPlaces {
+    letters: Arc<[Letter]>,
     places: Arc<[Place]>,
     stops: Range<usize>,
     lookup: Arc<[(usize, usize)]>,
@@ -338,10 +339,19 @@ impl CaretPlaces {
         }
         let stops = usize::from(continued && rtl)..found.len() - usize::from(continued && !rtl);
         Self {
+            letters: all.into(),
             places: found.into(),
             stops,
             lookup: lookup.into(),
         }
+    }
+
+    pub(super) fn range_bounds(&self, units: Range<usize>) -> Option<[f64; 2]> {
+        let start = self.letters.partition_point(|letter| letter.end <= units.start);
+        let mut edges = self.letters[start..].iter().take_while(|letter| letter.start < units.end)
+            .map(|letter| [letter.left(), letter.right()]);
+        let first = edges.next()?;
+        Some(edges.fold(first, |[left, right], [from, to]| [left.min(from), right.max(to)]))
     }
 
     pub fn places(&self) -> &[Place] {

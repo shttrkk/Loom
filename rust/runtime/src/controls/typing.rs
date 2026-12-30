@@ -76,9 +76,8 @@ impl Rows {
     pub fn frame(&self, units: Range<usize>, upstream: bool) -> Frame {
         let covered = self.rows.iter().find_map(|row| {
             let (start, end) = (units.start.max(row.units.start), units.end.min(row.units.end));
-            let [from, to] = [start, end].map(|unit| row.places.place(unit).map(|place| place.x));
-            let (from, to) = (start < end).then_some(from.zip(to))??;
-            Some(Frame { x: from.min(to), y: row.y, width: (to - from).abs(), height: row.height })
+            let [left, right] = (start < end).then(|| row.places.range_bounds(start..end))??;
+            Some(Frame { x: left, y: row.y, width: right - left, height: row.height })
         });
         let laid = self.rows.last().map_or(0, |row| row.units.end);
         let found = covered.unwrap_or_else(|| self.place(Caret { index: units.start.min(laid), upstream }));
@@ -1066,6 +1065,20 @@ mod tests {
             (2..2, true, [20., 4., 1., 12.]),
         ] {
             assert_eq!(rows.frame(units.clone(), upstream), Frame { x, y, width, height }, "{units:?}");
+        }
+    }
+
+    #[test]
+    fn text_range_bounds_follow_the_glyph_at_a_direction_change() {
+        let letters = [(0., 10., false), (30., 20., true), (20., 10., true), (30., 40., false)]
+            .into_iter().enumerate().map(|(start, (leading, trailing, rtl))| Letter {
+                start, end: start + 1, leading, trailing, rtl,
+            }).collect::<Vec<_>>();
+        let area = Frame { x: 0., y: 0., width: 40., height: 16. };
+        let row = Row { units: 0..4, y: 0., height: 16., right_to_left: false, places: CaretPlaces::new(&letters, false, false) };
+        let rows = Rows { rows: vec![row], area };
+        for (range, x, width) in [(1..2, 20., 10.), (2..3, 10., 10.), (1..3, 10., 20.), (1..1, 10., 1.)] {
+            assert_eq!(rows.frame(range.clone(), false), Frame { x, width, ..area }, "{range:?}");
         }
     }
 

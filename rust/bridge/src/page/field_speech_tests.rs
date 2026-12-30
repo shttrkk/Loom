@@ -38,7 +38,7 @@ fn heard(id: u64, name: &str) -> Heard {
     }
 }
 
-fn read_aloud(id: u64) {
+fn read_aloud(id: u64) -> std::sync::Arc<Vec<u8>> {
     let answer = crate::page::accessibility_in(
         id,
         false,
@@ -51,7 +51,9 @@ fn read_aloud(id: u64) {
         &[],
     );
     assert_eq!(answer.state, crate::DONE);
+    let bytes = find(answer.id).unwrap();
     assert!(crate::free(answer.id));
+    bytes
 }
 
 fn select(id: u64, name: &str, choice: &str) -> bool {
@@ -306,8 +308,19 @@ fn the_selection_action_takes_runs_and_characters_and_refuses_the_rest() {
         assert!(!select(id, "note", refused), "{refused}");
         assert_eq!(focused(), "abc", "{refused}");
     }
+    let flags = || {
+        let bytes = read_aloud(id);
+        let end = 12 + u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        packet(&bytes[12..end], |root| {
+            let note = list(root)?.iter().filter_map(|&node| list(node))
+                .find(|row| matches!(row.get(12), Some(Input::Text("Note"))))?;
+            integer::<u32>(note[3])
+        }).unwrap()
+    };
+    assert_ne!(flags() & (1 << 13), 0);
     for slot in [2, 3] {
         set(id, slot, Input::Bool(true));
+        assert_eq!(flags() & (1 << 13), 0);
         assert!(heard(id, "note").speech.is_some());
         assert!(!select(id, "note", "0 0 0 1"));
         assert_eq!(focused(), "abc");

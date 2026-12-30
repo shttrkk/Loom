@@ -121,7 +121,7 @@ final class FieldSpeechTests: DesktopTextTestCase {
         XCTAssertEqual(texts(speech, "ab שלום 12").first { $0.contains("ש") }?.trimmingCharacters(in: .whitespaces), "שלום")
         XCTAssertEqual(runs.map(\.joinsPrevious), [false] + Array(repeating: true, count: runs.count - 1))
         let box = try XCTUnwrap(speech.boxes[runs.firstIndex(of: hebrew)!])
-        let field = try XCTUnwrap(screen.painter.field)
+        let field = try XCTUnwrap(screen.typedField)
         for (at, character) in box.characters.enumerated() where at < 4 {
             let own = try XCTUnwrap(screen.caret(field.session, 3 + at..<4 + at))
             let right = Double(box.frame.maxX) - character.x
@@ -273,17 +273,17 @@ final class FieldSpeechTests: DesktopTextTestCase {
         }
         """)
         try select(screen, "0 1 0 5")
-        XCTAssertEqual(screen.painter.field?.edit.selection, 1..<5)
+        XCTAssertEqual(screen.fieldSelection, 1..<5)
         try select(screen, "0 5 0 1")
-        XCTAssertEqual(screen.painter.field?.edit.caret, 1)
-        XCTAssertEqual(screen.painter.field?.edit.anchor, 5)
+        XCTAssertEqual(screen.typedField?.caret, 1)
+        XCTAssertEqual(screen.typedField?.anchor, 5)
         try select(screen, "0 2 0 2", in: "Other")
         XCTAssertEqual(try node(screen, "Other").text?.selection?.caret, .init(run: 0, character: 2))
         XCTAssertNil(try speech(screen).selection)
 
         for refused in ["", "0 1", "9 0 0 1", "a b c d", "0 0 0 0 0"] {
             try select(screen, refused, in: "Note")
-            XCTAssertEqual(screen.painter.field?.element?.style.placeholder, "Other", refused)
+            XCTAssertEqual(screen.rustFieldElement?.style.placeholder, "Other", refused)
         }
         let earlier = try node(screen)
         screen.change(0) { $0.set("off", .bool(true)) }
@@ -291,12 +291,12 @@ final class FieldSpeechTests: DesktopTextTestCase {
         XCTAssertFalse(try node(screen).allowed.contains(.select))
         XCTAssertNotNil(try node(screen).text)
         screen.perform(earlier, .select, value: .nan, text: "0 0 0 1")
-        XCTAssertEqual(screen.painter.field?.element?.style.placeholder, "Other")
+        XCTAssertEqual(screen.rustFieldElement?.style.placeholder, "Other")
         screen.change(0) { $0.set("off", .bool(false)); $0.set("waiting", .bool(true)) }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertFalse(try node(screen).allowed.contains(.select))
         screen.perform(earlier, .select, value: .nan, text: "0 0 0 1")
-        XCTAssertEqual(screen.painter.field?.element?.style.placeholder, "Other")
+        XCTAssertEqual(screen.rustFieldElement?.style.placeholder, "Other")
     }
 
     func testTheSelectionActionHasTheNumberOfTheHost() { XCTAssertEqual(Access.Action.select.rawValue, 8) }
