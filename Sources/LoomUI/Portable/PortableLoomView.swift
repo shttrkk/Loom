@@ -1639,9 +1639,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func liesUnderAnElement(_ hit: LoomHostView, at local: CGPoint) -> Bool {
         guard hit !== self, !isPresented(hit) else { return false }
         if liesUnderRaisedContent(hit, at: local) { return true }
-        guard runtime.document.uses(.aboveNatives), LoomStillPoses.foregroundHit(runtime.root, local, shape: inHitShape, isRaised: isRaisedOverAll) else { return false }
-        guard let slot = mounted.first(where: { nativeView(for: $0).map(hit.isDescendant) == true }) else { return true }
-        return !sequence(first: slot, next: \.parent).contains(where: isRaisedOverAll)
+        guard runtime.document.uses(.aboveNatives),
+              LoomStillPoses.foregroundHit(runtime.root, local, shape: inHitShape, isRaised: { raisedSpace(of: $0).map { $0.host == nil } == true }) else { return false }
+        return !pageSlots.mounts.values.contains { $0.isRaisedOverAll && nativeView(for: $0.element).map(hit.isDescendant) == true }
     }
 
     @_spi(LoomDesktop) public func isReached(at local: CGPoint) -> Bool {
@@ -1654,11 +1654,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private var opensOutsideThePointer: Bool {
         guard let pointer = window?.mouseLocationOutsideOfEventStream else { return false }
         return sequence(first: self as LoomHostView, next: \.superview).contains { $0.layer?.animationKeys()?.contains("popoverScale") == true && !$0.bounds.contains($0.convert(pointer, from: nil)) }
-    }
-
-    private func isRaisedOverAll(_ e: Element) -> Bool {
-        guard case .root? = raisedSpace(of: e) else { return false }
-        return true
     }
 
     func acceptsNativeHit(_ child: LoomHostView, _ hit: LoomHostView, in root: LoomHostView) -> Bool {

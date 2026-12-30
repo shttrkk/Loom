@@ -17,6 +17,7 @@ struct Ancestry {
     ancestors: Vec<u32>,
     levels: Vec<f64>,
     raised: bool,
+    raised_over_all: bool,
     own: [f64; 2],
     opacity: f64,
     media_scale: Option<f64>,
@@ -125,6 +126,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
     let mut found = Ancestry { opacity: 1., ..Default::default() };
     let presenter = presenter(session, at, presented);
     let mut next = Some(at);
+    let mut raised_in_horizontal = false;
     while let Some(i) = next {
         if let Some((_, index)) = presenter.filter(|p| p.0 == i) {
             found.host = Some(Host { inside: found.shift, owner: i as u32, index });
@@ -134,6 +136,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
         let (mut clips, mut corners, mut path, mut radius) = (false, Value::Null, Value::Null, 0.);
         let (mut opacity, mut scale) = (1., 1.);
         let mut moves_in_host = false;
+        let mut above = None;
         for p in props {
             if found.host.is_some() && !matches!(p.key, 58 | 69 | 73 | 78 | 97 | 201 | 237 | 259) { continue }
             let number = || values.double(p.value);
@@ -143,7 +146,10 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
                 19 => radius = number().unwrap_or(0.),
                 109 => corners = p.value,
                 42 => clips = values.truth(p.value).ok()?,
-                201 => found.raised |= values.truth(p.value).unwrap_or(true),
+                201 => {
+                    found.raised |= values.truth(p.value).unwrap_or(true);
+                    above = Some(p.value);
+                }
                 69 => if let Value::String(id) = p.value {
                     match values.string(id).ok()? {
                         "none" => found.restriction = Some(p.value),
@@ -209,7 +215,8 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
         found.ancestors.push(i as u32);
         if scale != 1. { *found.media_scale.get_or_insert(1.) *= scale; }
         let (inside, mut shown) = (found.shift, opacity);
-        if let Some(e) = page.layout.element(i) {
+        let element = page.layout.element(i);
+        if let Some(e) = element {
             shown = page.layout.moving_opacity(e).unwrap_or(opacity);
             if let Some((scale, fade)) = page.layout.mounted_scroll_path(e) {
                 *found.path_scale.get_or_insert(1.) *= scale;
@@ -229,6 +236,32 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
         found.levels.push(shown);
         if i == at { found.own = [opacity, shown]; } else { found.opacity *= shown; }
         let kind = Kind::from_code(parent.kind);
+        if controls {
+            match kind {
+                Some(Kind::HList | Kind::HScroll) if !element.is_some_and(|e| page.layout.layout.tree.is_pager(e)) => {
+                    found.raised_over_all = raised_in_horizontal;
+                }
+                Some(Kind::List | Kind::Scroll | Kind::HScroll) => {
+                    found.raised_over_all = false;
+                    raised_in_horizontal = false;
+                }
+                _ => {}
+            }
+            if let Some(value) = above {
+                let (raised, in_horizontal) = match value {
+                    Value::Record(id) => {
+                        let (keys, fields) = values.record(id).ok()?;
+                        let flag = |name| keys.iter().zip(fields)
+                            .find(|&(&key, _)| values.string(key).ok() == Some(name))
+                            .and_then(|(_, &value)| values.truth(value).ok());
+                        (flag("value").unwrap_or(true), flag("inScroll").unwrap_or(false))
+                    }
+                    _ => (values.truth(value).unwrap_or(false), false),
+                };
+                found.raised_over_all |= raised;
+                raised_in_horizontal |= raised && in_horizontal;
+            }
+        }
         if clips && i != at { found.clips.push(Clip { inside, depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, path, radius }) }
         if let Some(scroll @ (Kind::Scroll | Kind::HScroll)) = kind {
             found.scrolls.push(i as u32);
@@ -678,7 +711,7 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, presented: &[I
         u8::from(found.unsupported)
         | u8::from(found.raised) << 1
         | u8::from(transform.is_some()) << 2
-        | u8::from(lift.is_some()) << 3
+        | u8::from(if controls { found.raised_over_all } else { lift.is_some() }) << 3
         | u8::from(found.disabled) << 4
         | u8::from(matrix.is_some()) << 5
         | u8::from(slides) << 6
@@ -1141,6 +1174,43 @@ fn a_row_change_sends_only_the_slots_that_use_it() {
         assert_eq!(count(&changes(i64::from_le_bytes(first[..8].try_into().unwrap()))), sent);
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn media_updates_report_root_raised_slots() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let slot = r#"Media("photo").frame(width: 80, height: 60)"#;
+    let changes = |id, cursor| {
+        let kinds = [Input::Int(Kind::Media as i64)];
+        queries::query(id, &[Input::Text("mediaUpdates"), Input::List(&kinds), Input::Int(cursor), Input::Bool(true)]).unwrap()
+    };
+    let raised = |record: &[u8]| {
+        assert_eq!(u32::from_le_bytes(record[8..12].try_into().unwrap()), 1);
+        assert_ne!(u32::from_le_bytes(record[20..24].try_into().unwrap()), u32::MAX);
+        record[85] & 8 != 0
+    };
+    for (source, expected) in [
+        (format!("{slot}.aboveNatives()"), true),
+        (format!("ZStack {{ {slot} }}.aboveNatives()"), true),
+        (format!("ZStack {{ VStack {{ {slot} }} }}.aboveNatives()"), true),
+        (format!("ScrollView {{ VStack {{ {slot} }}.aboveNatives(inScroll: true) }}"), false),
+        (format!("ZStack {{ ScrollView {{ {slot} }} }}.aboveNatives()"), true),
+        (format!("ScrollView(.horizontal) {{ HStack {{ {slot} }}.aboveNatives() }}"), false),
+        (format!("ScrollView(.horizontal) {{ HStack {{ {slot} }}.aboveNatives(inScroll: true) }}"), true),
+        (format!("ScrollView(.horizontal) {{ HStack {{ {slot} }}.aboveNatives(false, inScroll: true) }}"), false),
+    ] {
+        let id = test_page(&source);
+        assert_eq!(raised(&changes(id, 0)), expected, "{source}");
+        assert!(crate::free(id));
+    }
+    let id = test_page(&format!("state lowered = false\nZStack {{ {slot} }}.aboveNatives(!lowered)"));
+    let first = changes(id, 0);
+    assert!(raised(&first));
+    assert_eq!(step(id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+    let next = changes(id, i64::from_le_bytes(first[..8].try_into().unwrap()));
+    assert_eq!(next[25..33], first[25..33]);
+    assert!(!raised(&next));
+    assert!(crate::free(id));
 }
 
 #[test]

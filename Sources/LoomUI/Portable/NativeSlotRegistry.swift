@@ -233,6 +233,7 @@ struct LoomPageSlots {
         let rank: Int, element: Element, ancestors: [Element], scrolls: [(Element, ArraySlice<Int>)]
         let pin: UInt64, flags: UInt8, level: Float, pathOpacity: Double?, pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, tracks: [LoomSlotTrack]
         var isRaised: Bool { flags & 2 != 0 }
+        var isRaisedOverAll: Bool { flags & 8 != 0 }
     }
     private weak var source: LoomBridgeObject?
     private var cursor = 0, fields: [UInt64: Int] = [:]

@@ -94,12 +94,15 @@ final class HostedHitPolicyTests: HostedStageTestCase {
         XCTAssertEqual(use(), inner)
         hosted["photo"]?.allowsHitTest = { $0.x < 200 }
         XCTAssertEqual(use(x: 300), page)
-        try show(.none, photo: around)
-        XCTAssertEqual(use(), page)
-        try show(.subviews, photo: around)
-        XCTAssertEqual(use(), inner)
-        try show(.subviews, photo: around, inner: .none)
-        XCTAssertEqual(use(), page)
+        for (outer, nested, expected): (LoomNativeHitPolicy, LoomNativeHitPolicy, [String]) in [(.none, .view, page), (.subviews, .view, inner), (.subviews, .none, page)] {
+            try show(outer, photo: around, inner: nested)
+            XCTAssertEqual(use(), expected)
+        }
+        for raises in [false, true] {
+            let layered = "ZStack { \(Self.photo).aboveNatives(); \(around).aboveNatives(\(raises)) }.fillWidth().fillHeight()"
+            try show(.view, photo: layered)
+            XCTAssertEqual(use().filter { $0.hasSuffix(" tap") }, [raises ? "inner tap" : "photo tap"])
+        }
     }
 
     func testAHolderKeepsThePointerFromTheViewsInside() throws {
