@@ -3,7 +3,7 @@ import AppKit
 import LoomCompiler
 import LoomCore
 import XCTest
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class RustRowReorderTests: RustPageTestCase {
     private let source = #"""
@@ -51,7 +51,6 @@ final class RustRowReorderTests: RustPageTestCase {
         """
         _ = try playPage(source, size: CGSize(width: 200, height: 160)) { hand in
             let view = hand.view
-            let window = try XCTUnwrap(view.window)
             var moved = false
             view.onEmit = { name, _ in if name == "move" { moved = true } }
             let scroll = try XCTUnwrap(view.scrollElement(id: "rows"))
@@ -63,10 +62,7 @@ final class RustRowReorderTests: RustPageTestCase {
             try hand.look("scrolled")
             XCTAssertGreaterThan(scroll.scrollOffset.y, atEdge)
             XCTAssertNotNil(view.rustPage?.liftHost)
-            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
-            NSApplication.shared.sendEvent(escape)
+            XCTAssertTrue(view.automationKey("escape"))
             XCTAssertFalse(view.isReordering)
             view.rustPage?.flushPendingSync()
             let stopped = scroll.scrollOffset.y

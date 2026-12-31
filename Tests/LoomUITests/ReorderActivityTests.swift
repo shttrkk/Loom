@@ -67,13 +67,12 @@ final class ReorderActivityTests: LoomUITestCase {
             let source = Self.source.replacingOccurrences(of: ".id(row)", with: #".id(row).onPress { if pressed { emit("began") } else { emit("ended") } }"#)
             let view = try view(claim == nil ? source.replacingOccurrences(of: "\n}", with: "\n    Rect().frame(height: 40).onLook { emit(\"look\") }\n}") : source, height: 160)
             if let claim { view.plugins.append(Plugin(claims: claim)) }
-            view.window?.orderFrontRegardless()
-            NSApplication.shared.sendEvent(event(view, .leftMouseDown, CGPoint(x: 20, y: 20)))
+            send(.leftMouseDown, to: view, CGPoint(x: 20, y: 20), at: 0)
             XCTAssertEqual(view.rustPress, claim != true)
             XCTAssertEqual(events, claim == true ? [] : ["began:"])
-            NSApplication.shared.sendEvent(event(view, .leftMouseDragged, CGPoint(x: 20, y: 85)))
+            send(.leftMouseDragged, to: view, CGPoint(x: 20, y: 85), at: 0)
             XCTAssertEqual(rowHole(view), claim == true ? nil : 2)
-            NSApplication.shared.sendEvent(event(view, .leftMouseUp, CGPoint(x: 20, y: 85)))
+            send(.leftMouseUp, to: view, CGPoint(x: 20, y: 85), at: 0)
             settle(view)
             XCTAssertEqual(events, claim == true ? [] : ["began:", "ended:", "move:0,2"])
         }
@@ -243,16 +242,14 @@ final class ReorderActivityTests: LoomUITestCase {
     }
 
     func testNativeLandingCompletionClearsActivity() throws {
+        hold(LoomView.framesIgnoreOcclusion, true) { LoomView.framesIgnoreOcclusion = $0 }
         let view = try view()
+        view.window?.orderFrontRegardless()
         dragFirstRowDown(view, to: 85)
         send(.leftMouseUp, to: view, point, at: 0)
         XCTAssertTrue(view.isReordering)
-        let ended = expectation(description: "native landing completed")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            CATransaction.flush()
-            ended.fulfill()
-        }
-        wait(for: [ended], timeout: 3)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        CATransaction.flush()
         XCTAssertFalse(view.isReordering)
         XCTAssertEqual(events, ["move:0,2"])
     }

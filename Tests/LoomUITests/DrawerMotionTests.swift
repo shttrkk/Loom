@@ -5,7 +5,7 @@ import AppKit
 import XCTest
 
 final class DrawerMotionTests: XCTestCase {
-    private final class Monitor: LoomEventMonitor {
+    final class Monitor: LoomEventMonitor {
         let kinds: Set<LoomEventKind>
         let consumes: (LoomInputEvent) -> Bool
         private(set) var isCancelled = false
@@ -14,7 +14,7 @@ final class DrawerMotionTests: XCTestCase {
         func cancel() { isCancelled = true }
     }
 
-    private final class Input: LoomInputHost {
+    final class Input: LoomInputHost {
         private let system = LoomAppKitInput()
         private(set) var monitors: [Monitor] = []
         var modifiers: LoomModifierFlags { [] }
