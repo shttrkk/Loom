@@ -4528,6 +4528,156 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_window_moves_hosted_pages_through_a_reversal() {
+        use loom_bridge::Input::*;
+        use loom_compiler::{Options, Trust, libraries::Libraries};
+        use loom_render::page_paint::PagePaint;
+        thread_local! { static PAGES: Cell<[u64; 4]> = const { Cell::new([0; 4]) }; }
+        thread_local! { static FAILED: Cell<bool> = const { Cell::new(false) }; }
+        struct Page(u64);
+        impl Drop for Page { fn drop(&mut self) { loom_bridge::loom_bridge_free(self.0); } }
+        fn tick(page: u64, time: f64) -> Option<()> {
+            let input = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+            (loom_bridge::loom_page_advance(page, input.as_ptr(), input.len()).state == 0).then_some(())
+        }
+        extern "C" fn place(_: f32, _: f32, scale: f32, time: f64) {
+            PREPARED.set(PREPARED.get() + 1);
+            if prepare(scale, time).is_none() { FAILED.set(true); }
+        }
+        fn prepare(scale: f32, time: f64) -> Option<()> {
+            let [root, base, first, second] = PAGES.get();
+            tick(root, time)?;
+            loom_host_page_begin();
+            for (name, page) in [(c"base", base), (c"detail:1", first), (c"detail:2", second)] {
+                if page == 0 { continue; }
+                let height = loom_bridge::with_page_snapshot(root, |s| {
+                    let paint = PagePaint::new(s.session);
+                    let (layer, _) = paint.presented_media(s.layout, s.display).flatten().find(|(_, slot)| slot.source.as_bytes() == name.to_bytes())?;
+                    Some(PagePaint::media_geometry(s.layout, &layer).ok()?.0.height)
+                })??;
+                let settings = [Int(200), Double(height), Double(time), Int(1), Int(1), Int(0), Null, Int(0)];
+                loom_bridge::command_page(page, &[Text("render"), List(&settings), List(&[])])?;
+                loom_host_page_child(name.into(), page, 0, false).then_some(())?;
+            }
+            loom_host_page_place(root, 200., 100., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None).success.then_some(())
+        }
+        let _guard = media::tests::exclusive();
+        surface::recycle();
+        TEST_TIME.set(Some(10.));
+        let open = |source| {
+            let options = Options { trust: Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+            let doc = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+            let config = page_config(1., 0, &[]);
+            let page = loom_bridge::loom_page_open(doc.as_ptr(), doc.len(), 2, config.as_ptr(), config.len());
+            assert_eq!(page.state, 0);
+            Page(page.id)
+        };
+        let root = open(r##"state step = 0
+ZStack(alignment: .topLeading) {
+    Rect().fill("#000000").fillWidth().fillHeight()
+    Media("base").frame(width: 200, height: 100).offset(x: step == 1 || step == 3 ? -80 : 0)
+        .opacity(step == 1 || step == 3 ? 0.5 : 1).animation(duration: 0.25, curve: "linear")
+    Media("detail:1").frame(width: 200, height: 100).offset(x: step == 1 ? 0 : 200)
+        .opacity(step == 1 ? 0.875 : 0.5).animation(duration: 0.25, curve: "linear")
+    if step >= 2 {
+        Media("detail:2").frame(width: 200, height: step == 5 ? 60 : 100).offset(x: step == 3 ? 0 : 200)
+            .opacity(step == 3 ? 1 : 0.5).animation(duration: 0.25, curve: "linear")
+    }
+}.fillWidth().fillHeight()"##);
+        let set = |page, value| {
+            let event = [Int(loom_bridge::commands::SET), Int(0), value];
+            loom_bridge::command_page(page, &[Text("send"), Double(now()), List(&event), Bool(false)]).unwrap();
+        };
+        let [base, first, second] = ["#ff0000", "#00ff00", "#0000ff"].map(|color| {
+            let page = open("state tint = \"#ff0000\"\nRect().fill(tint).fillWidth().fillHeight()");
+            set(page.0, Text(color));
+            page
+        });
+        PAGES.set([root.0, base.0, first.0, 0]);
+        install_hooks(place, mouse, scroll, key);
+        let mut cx = capture_context();
+        let window = cx.open_headless_window(size(px(200.), px(100.)), screen).unwrap().into();
+        let platform = cx.platform().window(window).unwrap();
+        platform.simulate_scale_factor_change(1.);
+        cx.update_window(window, |_, window, cx| { window.refresh(); window.draw(cx).clear(cx); }).unwrap();
+        cx.run_until_parked();
+        let hit = |x| super::SHOWN.with_borrow(|s| s.as_ref()?.scene.travel(gpui::point(px(x), px(50.))).map(|hit| hit.0));
+        let check = |cx: &mut TestAppContext, positions: [(i32, f64); 3], height: usize| {
+            assert!(!FAILED.take(), "host page placement failed");
+            let pixels = cx.update_window(window, |_, window, _| window.render_to_image().unwrap().into_bytes()).unwrap();
+            assert_eq!(pixels.len(), 200 * 100 * 4);
+            for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+                let (x, y) = ((i % 200) as i32, i / 200);
+                let [r, g, b] = positions.map(|(left, alpha)| if (left..left + 200).contains(&x) { alpha } else { 0. });
+                let b = if y < height { b } else { 0. };
+                let expected = [b, g * (1. - b), r * (1. - g) * (1. - b), 1.].map(|v| (v * 255.).round() as u8);
+                assert!(pixel.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 1), "{x},{y}: {pixel:?} != {expected:?}");
+            }
+        };
+        let frame = |cx: &mut TestAppContext, dt: f64| {
+            assert!(platform.frame_scheduled());
+            TEST_TIME.set(Some(now() + dt));
+            cx.advance_clock(Duration::from_secs_f64(dt));
+            platform.simulate_scheduled_frame();
+            cx.run_until_parked();
+        };
+        let start = |cx: &mut TestAppContext, step| {
+            set(root.0, Int(step));
+            cx.update_window(window, |_, window, cx| { loom_host_redraw(); settle(window, cx); }).unwrap();
+            frame(cx, 0.);
+        };
+        let idle = |cx: &mut TestAppContext| {
+            let counts = (PREPARED.get(), surface::snapshot().frames);
+            if platform.frame_scheduled() { frame(cx, 0.0625); }
+            assert!(!FAILED.take(), "host page placement failed");
+            assert!(!platform.frame_scheduled());
+            assert_eq!((WAKE_AT.get(), LINKED.get(), TURN_AT.get()), (None, None, None));
+            assert_eq!((PREPARED.get(), surface::snapshot().frames), counts);
+        };
+        let outside = (200, 0.5);
+        let halfway = [(-40, 0.75), (100, 0.6875), outside];
+        let near_end = [(-60, 0.625), (50, 0.78125), outside];
+        check(&mut cx, [(0, 1.), outside, outside], 100);
+        assert_eq!(hit(120.), Some(base.0));
+        start(&mut cx, 1);
+        let next = |cx: &mut TestAppContext, positions| { frame(cx, 0.0625); check(cx, positions, 100); };
+        next(&mut cx, [(-20, 0.875), (150, 0.59375), outside]);
+        next(&mut cx, halfway);
+        assert_eq!(hit(120.), Some(first.0));
+        next(&mut cx, near_end);
+        next(&mut cx, [(-80, 0.5), (0, 0.875), outside]);
+        idle(&mut cx);
+        start(&mut cx, 2);
+        next(&mut cx, near_end);
+        next(&mut cx, halfway);
+        PAGES.set([root.0, base.0, first.0, second.0]);
+        start(&mut cx, 3);
+        frame(&mut cx, 0.03125);
+        check(&mut cx, [(-45, 0.71875), (125, 0.640625), (175, 0.5625)], 100);
+        assert_eq!(hit(190.), Some(second.0));
+        assert_eq!(hit(201.), None);
+        frame(&mut cx, 0.21875);
+        idle(&mut cx);
+        for (step, height, calls) in [(4, 100, 0), (5, 90, 1)] {
+            set(root.0, Int(step));
+            for time in [now(), now() + 0.0625] { TEST_TIME.set(Some(time)); tick(root.0, time).unwrap(); }
+            let before = PREPARED.get();
+            cx.update_window(window, |_, window, cx| {
+                loom_host_drawing();
+                restage_at(window, cx, Some(now()));
+                window.draw(cx).clear(cx);
+            }).unwrap();
+            assert_eq!(PREPARED.get() - before, calls);
+            assert_eq!(loom_bridge::with_page_snapshot(second.0, |s| s.viewport.height), Some(height as f64));
+            check(&mut cx, [(-60, 0.625), outside, (50, 0.875)], height);
+            if step == 4 { start(&mut cx, 3); frame(&mut cx, 0.25); idle(&mut cx); }
+        }
+        TEST_TIME.set(None);
+        drop(cx);
+        surface::recycle();
+    }
+
+    #[test]
     fn a_ticked_window_paints_only_when_a_frame_is_asked_for() {
         thread_local! {
             static TICKS: Cell<u32> = const { Cell::new(0) };
