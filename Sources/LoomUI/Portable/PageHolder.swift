@@ -194,7 +194,7 @@ package extension LoomPageHolder {
             let element = mount.element
             guard page?.closed == false else { return nil }
             if let artwork = element.renderObject as? LoomHostedLayer {
-                if artwork.playsMedia { artwork.setPlayable(LoomHostedPlayback.shows(element, in: bounds) { $0.frame }) }
+                if artwork.playsMedia { artwork.setPlayable(mount.flags & 64 == 0) }
                 continue
             }
             let isField = element.kind == .textField

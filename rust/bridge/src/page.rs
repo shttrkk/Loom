@@ -52,6 +52,7 @@ pub use library::{
 mod list_moves;
 mod measurements;
 mod media_slots;
+pub use media_slots::PlaybackPace;
 pub(crate) use media_slots::lifted;
 mod projection;
 mod queries;
@@ -248,7 +249,7 @@ impl LivePage {
 
     fn with_pins(&self, (moving, due): (bool, f64)) -> (bool, f64) {
         let (animating, rest) = self.pins.as_deref().map_or((false, f64::INFINITY), pins::Pins::schedule);
-        (moving || animating, due.min(rest))
+        (moving || animating || self.media.held(), due.min(rest))
     }
 
     #[inline(never)]
@@ -3607,7 +3608,7 @@ pub(crate) fn advance_display(id: u64, now: f64) -> Option<bool> {
     let live = guard.as_mut()?;
     let is_laid = live.page.snapshot().ok().is_some_and(|s| s.layout.follows(s.session));
     if !live.display_link || !is_laid { return None }
-    if live.page.owes_document_events(now) { return Some(false) }
+    if live.media.held() || live.page.owes_document_events(now) { return Some(false) }
     tick(live, now, Output::Advance)?;
     audio::follow(live);
     Some(true)

@@ -21,6 +21,7 @@ struct Player {
 
 #[derive(Default)]
 pub struct MediaPlayers {
+    pub(crate) playback: loom_bridge::PlaybackPace,
     session: u64,
     players: HashMap<u64, Player>,
     animated: Vec<AnimatedImage>,
@@ -53,6 +54,7 @@ impl Drop for MediaPlayers {
 impl MediaPlayers {
     pub fn prepare(&mut self, session: u64, images: &PageImages) {
         if self.session != session {
+            self.playback = Default::default();
             self.players.clear();
             self.timelines.clear();
             self.events.clear();
@@ -96,6 +98,7 @@ impl MediaPlayers {
             let players = &self.players;
             self.timelines.retain(|image, _| players.values().any(|player| player.image == *image));
         }
+        self.playback.begin(now);
         self.turn += 1;
         (self.now, self.is_active, self.moves) = (now, is_active, false);
         self.arrived = frame_pictures::arrived();
@@ -195,6 +198,7 @@ impl MediaPlayers {
     }
 
     pub fn finish_frames(&mut self) {
+        self.moves |= self.playback.held();
         if self.owner == 0 {
             frame_pictures::age();
             return;

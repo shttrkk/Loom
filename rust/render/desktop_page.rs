@@ -305,9 +305,7 @@ impl NativePage {
             let emits = emits_media(snapshot, index);
             let keyed = slot.source.starts_with("frames:");
             let image = if keyed {
-                let place = media.transform.bounds(frame);
-                let in_view = media.opacity > 0. && place.x < snapshot.viewport.width && place.x + place.width > 0.
-                    && place.y < snapshot.viewport.height && place.y + place.height > 0.;
+                let in_view = media.opacity > 0. && players.playback.visible_playback(snapshot, element, layer.element, media.transform.bounds(frame));
                 let size = media_pixels(requested, scale);
                 let image = players.frame_picture(element, layer.instance, &slot.source, size, emits, in_view);
                 if image.id == 0 && !media.held {
@@ -325,7 +323,8 @@ impl NativePage {
                 }
                 continue;
             }
-            let time = if keyed || media.held || image.id == 0 {
+            let time = if keyed || media.held || image.id == 0 || crate::desktop::media::loom_image_frame_count(image.id) > 1
+                && (media.opacity <= 0. || !players.playback.visible_playback(snapshot, element, layer.element, media.transform.bounds(frame))) {
                 0.
             } else {
                 players.time(element, layer.instance, &slot.source, image.id, emits)
@@ -487,12 +486,12 @@ impl NativePage {
             players.finish_frames();
             return;
         }
-        let mut places = std::collections::HashMap::<u64, Vec<(loom_render::geometry::Affine, loom_render::Frame)>>::new();
+        let mut places = std::collections::HashMap::<u64, Vec<(u32, loom_render::geometry::Affine, Frame)>>::new();
         if let Some(drawing) = snapshot.display.drawing() {
             let window = loom_render::Frame { x: 0., y: 0., width: snapshot.viewport.width, height: snapshot.viewport.height };
             let painted = PagePaint::new(snapshot.session).visit_texts(snapshot.layout, drawing, |layer, transform, opacity| {
                 if opacity > 0. {
-                    places.entry(snapshot.layout.identity(layer.element).0).or_default().push((transform, window));
+                    places.entry(snapshot.layout.identity(layer.element).0).or_default().push((layer.element, transform, window));
                 }
             });
             if painted.is_err() {
@@ -500,7 +499,7 @@ impl NativePage {
             }
         } else {
             for layer in snapshot.display.layers.iter().filter(|layer| layer.opacity > 0.) {
-                places.entry(snapshot.layout.identity(layer.element).0).or_default().push((loom_render::geometry::Affine::IDENTITY, layer.clip));
+                places.entry(snapshot.layout.identity(layer.element).0).or_default().push((layer.element, loom_render::geometry::Affine::IDENTITY, layer.clip));
             }
         }
         let mut counts = std::collections::HashMap::<u64, u64>::new();
@@ -509,18 +508,20 @@ impl NativePage {
             for reel in reels {
                 let count = counts.entry(identity).or_default();
                 *count += 1;
-                let visible = places.get(&identity).is_some_and(|places| places.iter().any(|&(transform, clip)| {
+                let visible = places.get(&identity).and_then(|places| places.iter().find_map(|&(at, transform, clip)| {
                     let [x, y] = <[f64; 2]>::from(transform.apply(reel.frame.x, reel.frame.y));
-                    x < clip.x + clip.width && x + reel.frame.width > clip.x && y < clip.y + clip.height && y + reel.frame.height > clip.y
+                    (x < clip.x + clip.width && x + reel.frame.width > clip.x && y < clip.y + clip.height && y + reel.frame.height > clip.y)
+                        .then_some((at, Frame { x, y, ..reel.frame }))
                 }));
                 let mut handle = 0;
                 let mut tint = None;
-                if visible {
+                if let Some((at, frame)) = visible {
                     let element = identity.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ *count;
+                    let play = players.playback.visible_playback(snapshot, element, at, frame);
                     let pixels = |side: f64| (side * f64::from(scale)).round().max(1.) as u32;
                     let size = [pixels(reel.frame.width), pixels(reel.frame.height)];
-                    let image = players.frame_picture(element, 0, &reel.name, size, false, true);
-                    let image = if image.id == 0 { players.reserve_frame(element, &reel.name, size, scale, reel.ink, false, true) } else { image };
+                    let image = players.frame_picture(element, 0, &reel.name, size, false, play);
+                    let image = if image.id == 0 { players.reserve_frame(element, &reel.name, size, scale, reel.ink, false, play) } else { image };
                     handle = image.id;
                     let tinted = loom_render::motion::MediaSource::read(&reel.name).is_some_and(|source| source.has("tint"));
                     tint = (image.id != 0 && tinted && !image.is_inked()).then_some(reel.ink);

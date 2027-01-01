@@ -97,6 +97,93 @@ pub(super) fn is_hosted_field(page: &Snapshot<'_, '_>, at: usize) -> bool {
 
 pub(super) fn is_slot(page: &Snapshot<'_, '_>, at: usize) -> bool { ancestry(page, at).is_some() }
 
+#[derive(Default)]
+pub struct PlaybackPace {
+    now: f64,
+    turn: u64,
+    budget: isize,
+    held: bool,
+    scrolls: loom_runtime::hashing::Map<u64, ScrollPace>,
+    players: loom_runtime::hashing::Map<u64, (u64, f64)>,
+}
+
+struct ScrollPace {
+    turn: u64,
+    frame: Rect,
+    offset: [f64; 2],
+    time: f64,
+    velocity: Option<[f64; 2]>,
+}
+
+impl PlaybackPace {
+    pub fn begin(&mut self, now: f64) {
+        self.scrolls.retain(|_, scroll| scroll.turn == self.turn);
+        self.players.retain(|_, (turn, _)| *turn == self.turn);
+        self.turn += 1;
+        self.now = now;
+        self.budget = 4;
+        self.held = false;
+    }
+
+    pub fn held(&self) -> bool { self.held }
+
+    pub fn visible_playback(&mut self, page: &Snapshot<'_, '_>, id: u64, element: u32, frame: Frame) -> bool {
+        let tree = &page.layout.layout.tree;
+        let mut visible = Rect::new(0., 0., page.viewport.width, page.viewport.height);
+        let mut moving = false;
+        let mut velocity = [0.; 2];
+        let mut in_list = false;
+        let mut parent = tree.n(element).parent;
+        while parent != loom_runtime::layout::tree::NIL {
+            let at = parent;
+            parent = tree.n(at).parent;
+            if !matches!(tree.n(at).kind, Kind::Scroll | Kind::HScroll) { continue }
+            in_list = true;
+            let scroll = self.scrolls.entry(page.layout.identity(at).0).or_insert_with(|| {
+                let p = tree.offset(at);
+                ScrollPace { turn: 0, frame: Rect::ZERO, offset: [p.x, p.y], time: self.now, velocity: None }
+            });
+            if scroll.turn != self.turn {
+                let p = tree.offset(at);
+                let next = [p.x, p.y];
+                if scroll.offset != next {
+                    let dt = self.now - scroll.time;
+                    let old = scroll.velocity.unwrap_or_default();
+                    scroll.velocity = Some(if dt < 0.15 {
+                        std::array::from_fn(|i| (old[i] + (next[i] - scroll.offset[i]) / dt.max(0.004)) / 2.)
+                    } else { [0.; 2] });
+                    (scroll.offset, scroll.time) = (next, self.now);
+                }
+                let f = loom_runtime::page::flights::frame_on_page(tree, at);
+                scroll.frame = Rect::new(f.x, f.y, f.width, f.height);
+                scroll.turn = self.turn;
+            }
+            let Some(clip) = intersection(visible, scroll.frame) else { return false };
+            visible = clip;
+            if self.now - scroll.time < 0.15 && let Some([x, y]) = scroll.velocity {
+                moving = true;
+                velocity[0] += x;
+                velocity[1] += y;
+            }
+        }
+        let rect = Rect::new(frame.x, frame.y, frame.width, frame.height);
+        if !intersection(rect, visible).is_some_and(|r| r.width() > 0. && r.height() > 0.) { return false }
+        if !in_list { return true }
+        let player = self.players.entry(id).or_insert((0, 0.));
+        let playing = player.0 != 0 && player.1 == 0.;
+        let [x, y] = velocity;
+        let fast = x.hypot(y) * 0.28 > visible.width().max(visible.height());
+        let leaves = rect.max_x() - visible.min_x() < x * 0.25 || visible.max_x() - rect.min_x() < -x * 0.25
+            || rect.max_y() - visible.min_y() < y * 0.25 || visible.max_y() - rect.min_y() < -y * 0.25;
+        let budget = if !moving { isize::MAX } else if fast { 0 } else { self.budget };
+        let start = loom_render::text::paint::start(playing, true, leaves, player.1, self.now, 0.08, budget);
+        if moving && !fast { self.budget = start.budget; }
+        self.held |= start.held;
+        *player = (self.turn, if start.held { start.since } else { 0. });
+        !start.held
+    }
+}
+
 pub(super) fn visible_playback(page: &mut Page<'_>, players: &[Input<'_>], viewport: Rect, slide: Option<Scroll>, w: &mut Writer) -> Option<()> {
     let mut wanted = std::collections::HashMap::new();
     for player in players {
@@ -402,6 +489,7 @@ fn moving(page: &Snapshot<'_, '_>, now: f64) -> Option<Vec<(u32, Key)>> {
 
 #[derive(Default)]
 pub(super) struct Changes {
+    pub(super) playback: Option<Box<PlaybackPace>>,
     cursor: u64,
     records: std::collections::HashMap<u64, Vec<u8>>,
     reads: Reads,
@@ -529,6 +617,8 @@ impl HostedView {
 type Reads = std::collections::HashMap<(ActionId, usize), bool>;
 
 impl Changes {
+    pub(super) fn held(&self) -> bool { self.playback.as_deref().is_some_and(PlaybackPace::held) }
+
     pub(super) fn write(&mut self, page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], shields: bool, still: &[Input<'_>], mode: &str, mut hosted_views: Option<(&mut HostedViews, u64)>, w: &mut Writer) -> Option<()> {
         let moves = mode == "mediaUpdates";
         let apart = mode == "movingMedia";
@@ -557,7 +647,7 @@ impl Changes {
             if apart && !reset && self.keys.get(&id) == Some(&key) { continue }
             scratch.0.clear();
             scratch.count(rank)?;
-            let frame = record(page, now, at, controls, apart, still.contains(&id), hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, &mut self.reads, &mut scratch)?;
+            let frame = record(page, self.playback.as_deref_mut(), now, at, controls, apart, still.contains(&id), hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, &mut self.reads, &mut scratch)?;
             if apart { keys.push((id, key)); }
             total = total.checked_add(scratch.0.len())?;
             if total > 32 << 20 { return None }
@@ -610,7 +700,7 @@ pub(super) fn write(page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], w: &mut 
     let order = ordered(page, kinds, false, false)?;
     w.count(order.len())?;
     let mut reads = Reads::new();
-    for at in order { record(page, now, at, false, false, false, None, &[], &mut reads, w)?; }
+    for at in order { record(page, None, now, at, false, false, false, None, &[], &mut reads, w)?; }
     Some(())
 }
 
@@ -873,7 +963,7 @@ fn rounded(values: &Values<'_>, (corners, radius): (Value, f64), frame: &Frame) 
     (loom_render::border::fitted_corners(*frame, radii, 0., false), is_continuous)
 }
 
-fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, still: bool, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], reads: &mut Reads, w: &mut Writer) -> Option<Option<std::ops::Range<usize>>> {
+fn record(page: &mut Page<'_>, playback: Option<&mut PlaybackPace>, now: f64, at: u32, controls: bool, apart: bool, still: bool, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], reads: &mut Reads, w: &mut Writer) -> Option<Option<std::ops::Range<usize>>> {
     let at = at as usize;
     let item = page.snapshot().ok()?.session.instances().get(at)?;
     let id = item.identity.0;
@@ -1058,9 +1148,11 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, s
         (rect, path)
     });
     let origin = clips.iter().zip(&found.clips).find(|(_, clip)| controls && clip.kind != 0).map_or(origin, |(rect, _)| [origin[0] + rect.x, origin[1] + rect.y]);
+    let snapshot = page.snapshot().ok()?;
+    let blocked = is_media && playback.is_some_and(|pace| !pace.visible_playback(&snapshot, id, element, frame));
     frame.x -= origin[0];
     frame.y -= origin[1];
-    let session = page.snapshot().ok()?.session;
+    let session = snapshot.session;
     let item = &session.instances()[at];
     w.u32(item.node.0)?;
     w.put(&pin(session, at).to_le_bytes())?;
@@ -1077,7 +1169,7 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, s
         | u8::from(lift.is_some()) << 3
         | u8::from(found.disabled) << 4
         | u8::from(matrix.is_some()) << 5
-        | u8::from(slides) << 6
+        | u8::from(slides || blocked) << 6
         | u8::from(path) << 7,
     )?;
     w.count(found.scrolls.len())?;
@@ -1142,6 +1234,101 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, s
         w.value(session.values(), state, 0)?;
     }
     Some(placement)
+}
+
+#[cfg(test)]
+fn playback_list() -> super::stage::Stage {
+    super::stage::Stage::open(r#"ScrollView { VStack(spacing: 0) {
+        for row in range(0, 200) key row { Media("frames:cell:loop").frame(width: 100, height: 10) }
+    } }.id("list")"#)
+}
+
+#[cfg(test)]
+fn playback_pass(stage: &mut super::stage::Stage, now: f64, step: f64) -> Vec<u32> {
+    stage.time = now;
+    if step != 0. { stage.wheel([100., 100.], 0., -step); }
+    let mut surface = stage.surface();
+    surface[5] = Input::Int(16 | 512 | 4096 | (1 << 25));
+    stage.ask(&[Input::Text("render"), Input::List(&surface), Input::List(&[])]);
+    let packet = super::queries::query(stage.id, &[Input::Text("mediaSlots"), Input::List(&[Input::Int(Kind::Media as i64)]), Input::Int(-1), Input::Bool(false)]).unwrap();
+    let mut data = &packet[16..];
+    let mut playing = Vec::new();
+    while !data.is_empty() {
+        let size = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+        let record = &data[4..4 + size];
+        let y = f64::from_le_bytes(record[33..41].try_into().unwrap());
+        if y < 200. && y + 10. > 0. && record[65] & 64 == 0 {
+            playing.push(u32::from_le_bytes(record[..4].try_into().unwrap()));
+        }
+        data = &data[4 + size..];
+    }
+    playing
+}
+
+#[test]
+fn playback_dwell_and_four_starts_per_pass() {
+    let mut stage = playback_list();
+    for (time, step, expected) in [(1., 0., 0..20), (1.2, 60., 6..20), (1.279, 0., 6..20), (1.28, 0., 6..24), (1.29, 0., 6..26)] {
+        let playing = playback_pass(&mut stage, time, step);
+        assert_eq!(playing, expected.collect::<Vec<_>>(), "{time}, offset {}", stage.offset("list"));
+    }
+}
+
+#[test]
+fn playback_flick_and_departure() {
+    for events in [
+        &[(1., 0., 0..20), (1.05, 100., 10..20), (1.131, 0., 10..20)][..],
+        &[(1., 0., 0..20), (1.2, 60., 6..20), (1.29, 100., 16..20)][..],
+    ] {
+        let mut stage = playback_list();
+        for (now, step, expected) in events {
+            assert_eq!(playback_pass(&mut stage, *now, *step), expected.clone().collect::<Vec<_>>(), "{now}");
+        }
+        if stage.offset("list") == 160. {
+            assert_eq!(playback_pass(&mut stage, 1.375, 0.), [16, 17, 18, 19, 29, 30, 31, 32]);
+        }
+    }
+}
+
+#[test]
+fn playback_settles_once_then_sleeps() {
+    let mut stage = playback_list();
+    playback_pass(&mut stage, 1., 0.);
+    playback_pass(&mut stage, 1.2, 200.);
+    assert_eq!(super::page_wait(stage.id, 1.2, false), Some(0.));
+    assert_eq!(super::advance_display(stage.id, 1.351), Some(false));
+    assert_eq!(playback_pass(&mut stage, 1.351, 0.), (20..40).collect::<Vec<_>>());
+    assert!(super::page_wait(stage.id, 1.351, false).unwrap() > 0.);
+    let cursor = stage.page(|live| live.media.cursor);
+    assert_eq!(slots(stage.id, cursor as i64, false).cursor as u64, cursor);
+}
+
+#[test]
+fn playback_keeps_playing_until_out_of_view() {
+    let mut stage = playback_list();
+    playback_pass(&mut stage, 1., 0.);
+    assert_eq!(playback_pass(&mut stage, 1.05, 100.), (10..20).collect::<Vec<_>>());
+    assert_eq!(playback_pass(&mut stage, 1.201, 0.), (10..30).collect::<Vec<_>>());
+}
+
+#[test]
+fn playback_at_rest_has_no_cap() {
+    let mut stage = playback_list();
+    assert_eq!(playback_pass(&mut stage, 1., 0.).len(), 20);
+    assert!(playback_pass(&mut stage, 1.2, 200.).is_empty());
+    assert_eq!(playback_pass(&mut stage, 1.351, 0.).len(), 20);
+}
+
+#[test]
+#[ignore]
+fn playback_cost_for_two_hundred_cells() {
+    let mut stage = playback_list();
+    playback_pass(&mut stage, 1., 0.);
+    let start = std::time::Instant::now();
+    for i in 1..=200 {
+        std::hint::black_box(playback_pass(&mut stage, 1. + f64::from(i) / 60., if i % 2 == 1 { 10. } else { -10. }));
+    }
+    println!("200 cells per wheel frame {:?}", start.elapsed() / 200);
 }
 
 #[test]

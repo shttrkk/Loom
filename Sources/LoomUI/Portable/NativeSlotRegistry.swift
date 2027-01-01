@@ -293,7 +293,7 @@ package struct LoomPageSlots {
                 guard let matrix = LoomTransform3D(loom: .list((0..<16).compactMap { _ in r.double().map(Value.double) })) else { return nil }
                 pose = pose?.concatenating(matrix) ?? matrix
             }
-            if flags & 64 != 0 { guard let x = r.double(), let y = r.double() else { return nil }; slide = CGPoint(x: x, y: y) }
+            if controls, flags & 64 != 0 { guard let x = r.double(), let y = r.double() else { return nil }; slide = CGPoint(x: x, y: y) }
             let hasPath = flags & 128 != 0
             guard let faded = hasPath ? r.double() : 1, let scale = hasPath ? r.double() : 1 else { return nil }
             if hasPath { style.apply(.scale, .double(scale)) }
