@@ -5,6 +5,8 @@ use loom_motion::modal::{
     stack::{Bindings, Change, Layer, Phase, Presentation, Sheet, Source, Stack, Target},
 };
 
+pub(super) mod flight;
+
 #[cfg(test)]
 mod replay;
 
@@ -106,6 +108,7 @@ fn state(
 }
 
 pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>> {
+    if let [Text("flight"), event @ ..] = args { return flight::request(live, event) }
     let stack = live.modal_stack.get_or_insert_default();
     let page = &mut live.page;
     let mut change = Change::default();

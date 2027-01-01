@@ -138,6 +138,8 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var maskedCorners = CACornerMask.all { didSet { if maskedCorners != oldValue { LoomHostMotion.requestFrame(in: window, reason: 133) } } }
     package var blink: Range<Double>? { didSet { if blink != oldValue { LoomHostMotion.requestFrame(in: window, reason: 66) } } }
     open var backgroundColor: LoomColor = .clear { didSet { if backgroundColor != oldValue { LoomHostMotion.requestFrame(in: window, reason: 134) } } }
+    package var modalFlight: ModalFlight?
+    package var modalLens = false
     package var hasMotion: Bool { isSliding || isGrowing || isFading }
     package var movesIn: LoomHostWindow? { window }
     private final class Travel {
@@ -382,7 +384,11 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
 
     package final func hitTest(_ point: CGPoint, accepting: (LoomHostView, LoomHostView) -> Bool) -> LoomHostView? {
         guard !isHidden, alphaValue > 0, userInteractionEnabled, viewport?.contains(point) != false else { return nil }
-        let local = straightened(point)
+        var local = straightened(point)
+        if modalLens, let modalFlight {
+            guard let shown = modalFlight.point(local, clip: true) else { return nil }
+            local = shown
+        }
         let inside = bounds.contains(local)
         guard inside || !masksToBounds else { return nil }
         for view in subviews.reversed() {
@@ -476,6 +482,15 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     private var turned: Bool { ancestors.contains { $0.frameCenterRotation != 0 } }
     private func fromWindow(_ point: CGPoint) -> CGPoint { turned ? ancestors.reversed().reduce(point) { $1.straightened($0) } : ancestors.reduce(point) { $1.straightened($0) } }
 
+    package var travelsWithModal: Bool { ancestors.contains { $0.modalLens && $0.modalFlight != nil } }
+
+    package func pointerPoint(_ point: CGPoint) -> CGPoint {
+        ancestors.reversed().reduce(point) { point, view in
+            let local = view.straightened(point)
+            return (view.modalLens ? view.modalFlight?.point(local, clip: false) : nil) ?? local
+        }
+    }
+
     package func placed(_ point: CGPoint) -> CGPoint {
         let straight = CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)
         return centerTurn?.apply(straight, around: CGPoint(x: frame.midX, y: frame.midY)) ?? straight
@@ -491,7 +506,10 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     func move(to next: LoomViewWindow?) {
         guard window !== next else { return }
         viewWillMove(toWindow: next)
-        if next == nil { window?.forget(self) }
+        if next == nil {
+            modalFlight = nil
+            window?.forget(self)
+        }
         window = next
         viewDidMoveToWindow()
         if next != nil { viewDidChangeBackingProperties() }

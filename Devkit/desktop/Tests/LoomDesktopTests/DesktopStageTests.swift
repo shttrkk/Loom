@@ -1009,16 +1009,18 @@ final class DesktopStageTests: LayerWindowTestCase {
         func modalFirstResponder() -> LoomFocusTarget? { document }
     }
 
-    private static func chrome(growing: Bool = false, filled: Bool = false) -> String {
+    private static func chrome(growing: Bool = false, filled: Bool = false, closeFade: Bool = false) -> String {
         let fade = growing ? "nil" : #"["done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]]"#
+        let close = closeFade ? #"if kind == "morphEnd" { fading = true; moves = ["done": "chrome", "chrome": ["duration": 0.12, "opacity": [1, 0]]] }"# : "moves = \(fade.replacingOccurrences(of: "[0, 1]", with: "[1, 0]"))"
         return """
         state requested = nil
         state bw = 0
         state bh = 0
         state moves = nil
         \(growing ? "state morphing = false" : "")
+        \(closeFade ? "state fading = false" : "")
         on present(steps, layer) { moves = \(fade) }
-        on dismiss(kind, layer) { moves = \(fade.replacingOccurrences(of: "[0, 1]", with: "[1, 0]")) }
+        on dismiss(kind, layer) { \(close) }
         ZStack {
             \(growing ? "" : ##"Rect().fill("#00000050").fillWidth().fillHeight().onTap { emit("background", x, y) }.id("dim")"##)
             ZStack(alignment: .topLeading) {
@@ -1026,6 +1028,7 @@ final class DesktopStageTests: LayerWindowTestCase {
                 Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
                 \(growing ? ##"Rect().fill("#ffff00").frame(width: requested[0], height: 30).aboveNatives().id("header")"## : "")
             }\(filled ? ##".background("#ffffff").cornerRadius(12, curve: "continuous")"## : "").id("modal.container")
+            \(closeFade ? #"Spacer().frame(width: 0, height: 0).keyframes(opacity: moves == nil ? [] : moves.chrome.opacity, duration: moves == nil ? 0.01 : moves.chrome.duration, restart: fading).id("modal.motion.chrome")"# : "")
         }.frame(width: bw, height: bh)
         """
     }
@@ -1138,30 +1141,48 @@ final class DesktopStageTests: LayerWindowTestCase {
         modal.dismiss(.noneDelayed(duration: 0))
     }
 
-    private func grow(protected: Bool = false, filled: Bool = false) throws -> (modal: LoomDocumentModal, control: LoomView) {
+    private func grow(protected: Bool = false, filled: Bool = false, closeFade: Bool = false, spinner: Bool = false, viaInput: Bool = false,
+                      body: String = ##"Rect().fill("#0000ff").fillWidth().fillHeight().onTap { emit("tap") }"##, tapping: (() -> Void)? = nil,
+                      beforeOpening: ((LoomView) -> Void)? = nil) throws -> (modal: LoomDocumentModal, control: LoomView) {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         func solid(_ color: String, _ frame: CGRect) throws -> LoomView { try hosted("Rect().fill(\"\(color)\").fillWidth().fillHeight()", frame) }
-        let page = try solid("#00ff00", CGRect(origin: .zero, size: size)), control = try solid("#ff0000", CGRect(x: 20, y: 500, width: 60, height: 40))
+        let page = try solid("#00ff00", CGRect(origin: .zero, size: size))
+        let control = try hosted(##"Rect().fill("#ff0000").fillWidth().fillHeight().onTap { emit("open") }"##, CGRect(x: 20, y: 500, width: 60, height: 40))
         control.preventsCapture = protected
         page.addSubview(control)
+        if spinner {
+            page.addSubview(try hosted("Spinner().frame(width: 20, height: 20)", CGRect(x: 350, y: 30, width: 20, height: 20)))
+        }
         try show(page)
-        let modal = LoomDocumentModal(content: Card(try solid("#0000ff", .zero), try LoomCompiler.compile(Self.chrome(growing: true, filled: filled))), window: window, morphSource: { control })
-        modal.show()
+        let content = try hosted(body)
+        content.onEmit = { _, _ in tapping?() }
+        let modal = LoomDocumentModal(content: Card(content, try LoomCompiler.compile(Self.chrome(growing: true, filled: filled, closeFade: closeFade))), window: window, morphSource: { control.window == nil ? nil : control })
+        beforeOpening?(control)
+        if viaInput {
+            control.onEmit = { [weak modal] _, _ in modal?.show() }
+            press(CGPoint(x: 50, y: 520), moveFirst: true)
+        } else { modal.show() }
         stageFrames(size, step: 0)
         return (modal, control)
     }
 
     private func checkGrowth(filled: Bool) throws {
+        stopClock()
         let (modal, control) = try grow(filled: filled)
+        let opening = try XCTUnwrap(TestPNG.decode(captureData(size, frame: { _ in self.draw() })))
+        func first(_ x: Int, _ y: Int) -> [UInt8] {
+            let i = (y * opening.width + x) * 4
+            return [opening.rgba[i + 2], opening.rgba[i + 1], opening.rgba[i], opening.rgba[i + 3]]
+        }
         func sample(_ x: CGFloat, _ y: CGFloat) throws -> [UInt8] {
             let image = try XCTUnwrap(stage.screen.picture(of: XCTUnwrap(stage.screen.runtime.root), scale: 1))
             return pixel(image, Int(x), Int(y))
         }
         let green: [UInt8] = [0, 255, 0, 255], red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255], yellow: [UInt8] = [0, 255, 255, 255]
         if filled {
-            XCTAssertEqual(try sample(200, 320), green)
+            XCTAssertEqual(first(200, 320), green)
         } else {
-            XCTAssertEqual([try sample(50, 520), try sample(200, 300)], [red, green])
+            XCTAssertEqual([first(50, 520), first(200, 300)], [red, green])
             stageFrames(size, step: 0.1)
             let bubble = try XCTUnwrap(modal.rootView.containerHost.superview?.superview).frame
             XCTAssertGreaterThan(bubble.width, 60)
@@ -1194,6 +1215,95 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testFilledModalDoesNotFlashAnEmptyPanelOutsideItsMovingContent() throws {
         try checkGrowth(filled: true)
+    }
+
+    func testAGrowingModalReceivesClicksWhereItIsDrawn() throws {
+        stopClock()
+        var taps = 0
+        let (modal, _) = try grow(tapping: { taps += 1 })
+        defer { modal.dismiss(.noneDelayed(duration: 0)) }
+        Desktop.ahead += 0.075
+        let shot = try XCTUnwrap(TestPNG.decode(captureData(size, frame: { _ in self.draw() })))
+        let host = modal.rootView.containerHost, target = host.convert(host.bounds, to: nil)
+        let inFlight = (stride(from: 40, to: 370, by: 4).flatMap { x in
+            stride(from: 335, to: 550, by: 4).map { CGPoint(x: x, y: $0) }
+        }).first { point in
+            let pixel = shot.rgb(Int(point.x), Int(point.y))
+            return !target.contains(point) && pixel.b == 255 && pixel.g == 0 && pixel.r == 0
+        }
+        let future = CGPoint(x: target.midX, y: target.midY)
+        let hidden = shot.rgb(Int(future.x), Int(future.y))
+        XCTAssertGreaterThan(hidden.g, hidden.b)
+        let visible = try XCTUnwrap(inFlight)
+        _ = try captureData(size, frame: { _ in self.draw() }, step: { index in
+            if index == 1 { XCTAssertEqual(taps, 0); taps = 0 }
+            guard index < 2 else { return false }
+            let point = index == 0 ? future : visible
+            for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(point.x), Float(point.y), false, 1) }
+            return true
+        })
+        XCTAssertEqual(taps, 1)
+    }
+
+    func testAGrowingModalKeepsItsPictureWhileAnUntrackedMotionRuns() throws {
+        stopClock()
+        var stop: (() -> Void)?
+        let (modal, _) = try grow(viaInput: true, beforeOpening: { control in
+            stop = control.loomFrames(maxFps: 60) { _ in }
+        })
+        defer {
+            stop?()
+            modal.dismiss(.noneDelayed(duration: 0))
+        }
+        let shot = try XCTUnwrap(TestPNG.decode(captureData(size, frame: { _ in self.draw() })))
+        XCTAssertEqual(shot.rgb(50, 520).r, 255)
+        XCTAssertEqual(shot.rgb(200, 300).g, 255)
+    }
+
+    func testAGrowingModalIsCompositedWhenTheRendererRejectsItsHandoff() throws {
+        stopClock()
+        let (modal, _) = try grow(spinner: true, viaInput: true)
+        defer { modal.dismiss(.noneDelayed(duration: 0)) }
+        let opening = try XCTUnwrap(TestPNG.decode(captureData(size, frame: { _ in self.draw() })))
+        XCTAssertEqual(opening.rgb(50, 520).r, 255)
+        let later = try XCTUnwrap(TestPNG.decode(captureData(size, frame: { _ in self.draw(after: 0.075) })))
+        XCTAssertNotEqual(opening.rgb(50, 520).r, later.rgb(50, 520).r)
+        XCTAssertEqual(later.rgb(200, 300).g, 255)
+    }
+
+    func testAModalPictureStaysAtTheControlDuringTheFinalFade() throws {
+        stopClock()
+        let (modal, control) = try grow(closeFade: true)
+        settle()
+        control.removeFromSuperview()
+        try press("escape")
+        for _ in 0..<90 {
+            if modal.rootView.loomView.runtime.value(of: "fading") == .bool(true) { break }
+            stageFrames(size, step: 0.02)
+        }
+        XCTAssertEqual(modal.rootView.loomView.runtime.value(of: "fading"), .bool(true))
+        Desktop.ahead += 0.04
+        let shot = try XCTUnwrap(TestPNG.decode(captureData(size, frame: { _ in self.draw() })))
+        XCTAssertNotNil(modal.rootView.window)
+        XCTAssertGreaterThan(shot.rgb(50, 520).r, 50)
+        XCTAssertEqual(shot.rgb(105, 245).r, 0)
+        settle()
+        XCTAssertNil(modal.rootView.window)
+    }
+
+    func testAGrowingModalMovesItsGlassAndBackdropWithItsContent() throws {
+        stopClock()
+        for material in [#".glass(radius: 12, tint: "white", shadow: false, border: false)"#,
+                         #".backdrop(material: "window", tint: "white")"#] {
+            let (modal, _) = try grow(viaInput: true, body: "ZStack { Spacer().fillWidth().fillHeight() }.fillWidth().fillHeight()" + material)
+            let shot = try XCTUnwrap(TestPNG.decode(captureData(size, frame: { _ in self.draw(after: 0.075) })))
+            let target = shot.rgb(200, 300)
+            XCTAssertEqual([target.r, target.g, target.b], [0, 255, 0], material)
+            let moved = (40..<255).contains { x in (347..<515).contains { shot.rgb(x, $0).b > 10 } }
+            XCTAssertTrue(moved, material)
+            modal.dismiss(.noneDelayed(duration: 0))
+            settle()
+        }
     }
 
     func testAModalGrowsWithoutAPictureOfAProtectedControl() throws {

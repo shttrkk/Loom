@@ -20,6 +20,7 @@ public struct LoomLayerAutoresizingMask: OptionSet, Sendable {
 }
 
 open class SimpleLayer: LoomHostLayer {
+    package var modalFlight: ModalFlight?
     public struct EdgeMask: OptionSet, Sendable {
         public static let all = EdgeMask(rawValue: 1)
         public let rawValue: Int

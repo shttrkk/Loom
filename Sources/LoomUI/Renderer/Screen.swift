@@ -537,6 +537,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
     var isReached: ((CGPoint) -> Bool)?
+    var reachesModal: (() -> Bool)?
     var routesKeys = true, routesShortcutKeys = true
     var isAccessibilityHidden = false
     var viewSpeech: (() -> (role: LoomAccessibilityRole?, label: String?))?
@@ -1204,8 +1205,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let takes = screen(in: e, takes: p, under: passed)
             if !takes, flags & 2 == 0 { continue }
             let source = Painter.source(e)
-            guard flags & 4 == 0, let child = nested[source] ?? raised[source]?.screen ?? lifted[source],
-                  takes || !(child.passesThroughNonInteractive || child.ignoresPointer) || nested[source] !== child else { return nil }
+            guard flags & 4 == 0, let child = nested[source] ?? raised[source]?.screen ?? lifted[source] else { return nil }
+            if child.reachesModal?() == false { continue }
+            guard takes || !(child.passesThroughNonInteractive || child.ignoresPointer) || nested[source] !== child else { return nil }
             return (child, flags & 1 != 0)
         }
         return nil

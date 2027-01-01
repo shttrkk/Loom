@@ -2,6 +2,7 @@ struct Params {
     pose: vec4f,
     rect: vec4f,
     corner: vec4f,
+    alpha: vec4f,
 }
 @group(0) @binding(0) var layer: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> P: Params;
@@ -13,10 +14,12 @@ struct Params {
 
 @fragment fn transform_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let uv = (pos.xy - P.pose.xy) / (P.pose.zw * vec2f(textureDimensions(layer)));
-    var alpha = P.corner.y;
+    var alpha = P.alpha.x;
     if (P.rect.z > 0.0) {
         let half_size = P.rect.zw * 0.5;
-        let radius = min(P.corner.x, min(half_size.x, half_size.y));
+        let side = pos.xy >= P.rect.xy + half_size;
+        let pair = select(P.corner.xy, P.corner.zw, side.y);
+        let radius = min(select(pair.x, pair.y, side.x), min(half_size.x, half_size.y));
         let d = abs(pos.xy - P.rect.xy - half_size) - half_size + radius;
         let distance = length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0) - radius;
         alpha *= clamp(0.5 - distance, 0.0, 1.0);

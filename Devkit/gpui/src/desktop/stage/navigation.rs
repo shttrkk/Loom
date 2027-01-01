@@ -1,7 +1,9 @@
 use super::{Scene, Shape, Stage, cycle, group, stage, staged_at, text};
 use crate::desktop::glass::Panel;
 use gpui::{App, Bounds, EffectContents, EffectFormat, EffectImage, EffectTexture, ScaledPixels, Window};
-use loom_bridge::FiniteTrack;
+use loom_bridge::{FiniteTrack, ModalSurface, WindowModal};
+
+mod modal;
 use loom_render::motion::pages::{StageGeometry, SwipePhase, SwipeTracker};
 use loom_render::{presentation::{Motion, Sample}, runtime::PageLayout};
 use safer_ffi::prelude::*;
@@ -9,6 +11,7 @@ use std::{collections::VecDeque, ops::Range, rc::Rc, sync::Arc};
 
 const LIMIT: u64 = 48 << 20;
 const MAX_TRACKS: usize = 16;
+const TILE: u32 = 1024;
 
 #[derive_ReprC]
 #[repr(C)]
@@ -64,6 +67,7 @@ struct SheetContact {
 struct Track {
     spec: LoomPageTrack,
     clock: Option<FiniteTrack>,
+    modal: Option<WindowModal>,
     anchor: f64,
     continuation: Option<Motion>,
     finger: Option<SheetContact>,
@@ -72,10 +76,12 @@ struct Track {
 impl Track {
     fn end(&self) -> f64 {
         if self.finger.is_some() { return self.anchor; }
+        if let Some(modal) = &self.modal { return self.anchor + (modal.end - self.spec.time); }
         self.continuation.map_or(self.anchor + self.clock.as_ref().map_or(0., |c| c.end - self.spec.time), |motion| motion.end_time())
     }
 
     fn position(&self, time: f64) -> f64 {
+        if self.modal.is_some() { return 1.; }
         if let Some(finger) = self.finger { return finger.sample.position; }
         match self.continuation {
             Some(motion) => motion.sample(time).position,
@@ -186,26 +192,39 @@ pub(in crate::desktop) fn reject() {
 }
 
 pub(crate) fn offer(spec: LoomPageTrack) -> bool {
-    if spec.extent != 0. { return stage(|s| s.offer(spec, None)); }
-    let Some(clock) = loom_bridge::window_track(spec.clock, spec.layer, spec.axis(), spec.tracks) else {
-        stage(|s| s.navigation.tracks.clear());
-        return false;
+    let clock = if spec.extent != 0. || spec.clock == 0 { None } else {
+        let Some(running) = loom_bridge::window_track_count(spec.clock) else { return false };
+        loom_bridge::window_track(spec.clock, spec.layer, spec.axis(), running)
     };
-    stage(|s| s.offer(spec, clock))
+    stage(|s| {
+        if !s.offer(spec, clock) { return false; }
+        let tracks = &mut s.navigation.tracks;
+        if tracks.len() == spec.tracks && let Some(track) = tracks.iter().find(|t| t.clock.is_some()) {
+            let count = tracks.iter().filter(|t| t.clock.is_some()).count();
+            if loom_bridge::window_track_count(track.spec.clock) != Some(count) {
+                tracks.clear();
+                return false;
+            }
+        }
+        true
+    })
 }
 
 impl Stage {
     pub(in crate::desktop) fn offer(&mut self, spec: LoomPageTrack, clock: impl Into<Option<FiniteTrack>>) -> bool {
         let clock = clock.into();
+        let modal = if clock.is_none() && spec.property == 2 {
+            loom_bridge::window_modal(spec.layer, spec.view, spec.time)
+        } else { None };
         let draft = &mut self.navigation;
         let size = [self.frame.viewport.size.width, self.frame.viewport.size.height].map(|side| (f32::from(side) * self.scale).ceil() as u32);
-        if !self.is_painting || draft.rejected || !super::loom_glass_supported() || super::SHOWS_DAMAGE.get()
+        if !self.is_painting || draft.rejected && modal.is_none() || !super::loom_glass_supported() || super::SHOWS_DAMAGE.get()
             || ![spec.time, spec.target, spec.base, spec.shape_x, spec.shape_y, spec.shape_width, spec.shape_height, spec.stroke_width, spec.width, spec.height, spec.grip_left, spec.grip_width, spec.left, spec.top, spec.extent, spec.distance, spec.speed, spec.depth, spec.active_x, spec.previous_x].into_iter().all(f64::is_finite)
             || spec.property > 12 || spec.property >= 5 && (spec.shape_width <= 0. || spec.shape_height <= 0.)
             || spec.width <= 0. || spec.height <= 0. || clock.as_ref().is_some_and(|c| !c.end.is_finite() || c.end <= spec.time)
-            || clock.is_none() && (spec.extent <= 0. || spec.depth <= 0. || spec.tracks != 2 || spec.property != 0)
+            || clock.is_none() && modal.is_none() && (spec.extent <= 0. || spec.depth <= 0. || spec.tracks != 2 || spec.property != 0)
             || !(1..=MAX_TRACKS).contains(&spec.tracks) || spec.first >= spec.end || spec.end > spec.views
-            || draft.tracks.len() >= spec.tracks || bytes(size, 1).is_none()
+            || draft.tracks.len() >= spec.tracks || modal.is_none() && bytes(size, 1).is_none()
             || draft.tracks.iter().any(|other| other.spec.view == spec.view && other.spec.property == spec.property
                 && other.spec.first < spec.end && spec.first < other.spec.end)
         {
@@ -213,7 +232,7 @@ impl Stage {
             return false;
         }
         draft.size = size;
-        let mut track = Track { spec, clock, anchor: staged_at(), continuation: None, finger: None };
+        let mut track = Track { spec, clock, modal, anchor: staged_at(), continuation: None, finger: None };
         track.release_section();
         draft.tracks.push(track);
         true
@@ -269,7 +288,7 @@ impl Draft {
             masks[child as usize] = self.mask(index);
         }
         let fades = self.tracks.iter().enumerate().fold(0u16, |mask, (i, track)| {
-            if track.spec.property == 2 { mask | (1 << i) } else { mask }
+            if track.spec.property == 2 && track.modal.is_none() { mask | (1 << i) } else { mask }
         });
         let mut previous = 0;
         let mut child = root;
@@ -339,6 +358,7 @@ impl Plan {
         let scale = f64::from(self.scale);
         let mut clip = [0., 0., f64::from(self.size[0]), f64::from(self.size[1])];
         let mut clipped = None;
+        let mut modal = false;
         for (i, track) in self.tracks.iter().enumerate().rev() {
             if mask & (1 << i) == 0 { continue; }
             let spec = track.spec;
@@ -353,6 +373,18 @@ impl Plan {
                 clip[1] = clip[1].max((spec.top * vertical + y) * scale);
                 clip[2] = clip[2].min(((spec.left + spec.width) * zoom + x) * scale);
                 clip[3] = clip[3].min(((spec.top + spec.height) * vertical + y) * scale);
+            }
+            if track.modal.is_some() {
+                if let Some(pose) = track.modal_pose(time, scale) {
+                    modal = true;
+                    x += pose.offset[0] * zoom;
+                    y += pose.offset[1] * vertical;
+                    zoom *= pose.zoom[0];
+                    vertical *= pose.zoom[1];
+                    opacity *= pose.alpha;
+                    if let Some(cut) = pose.clip { shape = cut; }
+                }
+                continue;
             }
             match spec.property {
                 0 => x += (value - spec.base) * zoom,
@@ -383,7 +415,7 @@ impl Plan {
         }
         let [l, t, r, b] = clip.map(|v| ScaledPixels::from(v.round() as f32));
         shape.zoom = [zoom as f32, vertical as f32];
-        let offset = [x, y].map(|v| if zoom == 1. && vertical == 1. { (v * scale).round() as f32 } else { (v * scale) as f32 });
+        let offset = [x, y].map(|v| if !modal && zoom == 1. && vertical == 1. { (v * scale).round() as f32 } else { (v * scale) as f32 });
         (offset, opacity as f32, Bounds::from_corners(gpui::point(l, t), gpui::point(r, b)), shape)
     }
 }
@@ -399,6 +431,8 @@ pub(super) fn texture(size: [u32; 2]) -> Rc<EffectImage> {
 enum Layer {
     Fixed,
     Texture(Rc<EffectImage>, Bounds<ScaledPixels>),
+    Live,
+    Tiles([Rc<EffectImage>; 3], Bounds<ScaledPixels>, bool),
     Dim(f32),
     Stroke(f32, u32),
     Blur(gpui::Bounds<gpui::Pixels>, Box<crate::desktop::backdrop::Backdrop>),
@@ -495,8 +529,10 @@ impl Scene {
     pub(in crate::desktop) fn hand_over(&mut self, previous: Option<&Self>, scale: f32) -> bool {
         let mut draft = stage(|s| std::mem::take(&mut s.navigation));
         if !draft.active() { return true; }
-        if self.scroll.is_some() || self.next_thumb().is_some() || !self.arcs().is_empty()
+        let fallback = draft.rejected && draft.tracks.iter().all(|track| track.modal.is_some());
+        if !fallback && (self.scroll.is_some() || self.next_thumb().is_some() || !self.arcs().is_empty())
             || draft.marks.is_empty() || draft.tracks.len() != draft.tracks[0].spec.tracks { return false; }
+        if !fallback && bytes(draft.size, 1).is_none() { return false; }
         let mut spans = Vec::new();
         let (mut first, mut tracks) = (0, 0);
         for (end, next) in draft.marks.into_iter().chain([(self.items().len(), 0)]) {
@@ -531,8 +567,8 @@ impl Scene {
         if self.parts.iter().any(|part| !spans.iter().any(|s| s.fixed.is_empty() && s.items.start <= part.items.start && s.items.end >= part.items.end)) { return false; }
         let old = previous.and_then(|scene| scene.navigation.as_deref().map(|n| (n, scene)))
             .filter(|(n, _)| n.plan.size == draft.size && n.plan.scale == scale);
-        let finger = if draft.tracks.iter().any(|t| t.clock.is_none()) {
-            if draft.tracks.iter().any(|t| t.clock.is_some()) || draft.tracks.iter().filter(|t| t.spec.active).count() != 1 { return false; }
+        let finger = if draft.tracks.iter().any(|t| t.clock.is_none() && t.modal.is_none()) {
+            if draft.tracks.iter().any(|t| t.clock.is_some() || t.modal.is_some()) || draft.tracks.iter().filter(|t| t.spec.active).count() != 1 { return false; }
             let active = draft.tracks.iter().find(|t| t.spec.active).unwrap();
             let previous = old.and_then(|(n, _)| n.finger.filter(|_| n.plan.tracks.iter().any(|t| t.spec.view == active.spec.view && t.spec.active)));
             Some(previous.unwrap_or_else(|| Finger::begin(active.spec, active.anchor)))
@@ -592,12 +628,27 @@ impl Scene {
         let mut layers = Vec::new();
         let mut fresh = 0;
         let mut changed = Vec::new();
+        let mut scratch = None;
         for (i, span) in plan.spans.iter().enumerate() {
             if !span.fixed.is_empty() {
                 layers.push(Layer::Fixed);
                 continue;
             }
             let item = &self.items()[span.items.start];
+            let modal_effect = matches!(item.shape, Shape::Backdrop(_) | Shape::Glass(_)) && plan.tracks.iter().enumerate()
+                .any(|(i, t)| span.tracks & (1 << i) != 0 && t.modal.as_ref().is_some_and(|m| m.surface == ModalSurface::Content));
+            if fallback && span.tracks == 0 {
+                layers.push(Layer::Live);
+                continue;
+            }
+            if fallback || modal_effect {
+                let area = self.items()[span.items.clone()].iter().map(|item| super::damage::covered(item, scale))
+                    .filter(|b| !b.is_empty()).reduce(|a, b| a.union(&b))
+                    .and_then(|b| group::area(b.dilate(gpui::px(2.)), scale))
+                    .map(|b| b.intersect(&screen)).filter(|b| !b.is_empty()).unwrap_or(screen);
+                layers.push(Layer::Tiles(scratch.get_or_insert_with(|| std::array::from_fn(|_| texture([TILE + 2; 2]))).clone(), area, modal_effect));
+                continue;
+            }
             if plan.tracks.iter().enumerate().any(|(i,t)| span.tracks & (1 << i) != 0 && !t.carries(item, scale)) { return false; }
             match &item.shape {
                 Shape::Backdrop(blur) if span.items.len() == 1 => {
@@ -663,7 +714,7 @@ impl Scene {
                 layers.push(Layer::Texture(texture(size), area));
             }
         }
-        if held + fresh > LIMIT { return false; }
+        if !fallback && held + fresh > LIMIT { return false; }
         for track in &plan.tracks { track.publish(); }
         self.navigation = Some(Rc::new(Navigation { finger, plan: Arc::new(plan), layers, changed, direct: Default::default() }));
         true
@@ -750,6 +801,54 @@ impl Scene {
         }
     }
 
+    fn paint_tiles(&self, items: Range<usize>, images: &[Rc<EffectImage>; 3], area: Bounds<ScaledPixels>,
+        backdrop: Option<Bounds<ScaledPixels>>, (by, opacity, clip, shape): ([f32; 2], f32, Bounds<ScaledPixels>, group::Transform),
+        window: &mut Window, cx: &mut App)
+    {
+        let [left, top, right, bottom] = [area.left(), area.top(), area.right(), area.bottom()].map(|v| v.as_f32() as u32);
+        let outline = |x, y, width, height| super::rect(x, y, width, height).map(|p| ScaledPixels::from(f32::from(p)));
+        let [zx, zy] = shape.zoom;
+        if ![zx, zy].into_iter().all(|z| z.is_finite() && z > 0.) { return; }
+        let tile = if backdrop.is_some() { (TILE as f32 / zx.max(zy).max(1.)).floor().max(4.) as u32 - 3 } else { TILE };
+        let mut letters = text::Letters::default();
+        let scale = window.scale_factor();
+        for y in (top..bottom).step_by(tile as usize) {
+            for x in (left..right).step_by(tile as usize) {
+                let [w, h] = [(right - x).min(tile), (bottom - y).min(tile)].map(|v| v as f32);
+                let [x, y] = [x, y].map(|v| v as f32);
+                let target = outline(x * zx + by[0], y * zy + by[1], w * zx, h * zy).intersect(&clip);
+                if target.is_empty() { continue; }
+                let source = outline(x - 1., y - 1., w + 2., h + 2.).intersect(&area);
+                let offset = [source.left().as_f32(), source.top().as_f32()];
+                let projected = backdrop.map(|screen| {
+                    let [l, t, r, b] = [source.left(), source.top(), source.right(), source.bottom()].map(ScaledPixels::as_f32);
+                    let [l, t] = [(l * zx + by[0]).floor(), (t * zy + by[1]).floor()];
+                    let [r, b] = [(r * zx + by[0]).ceil(), (b * zy + by[1]).ceil()];
+                    outline(l, t, r - l, b - t).intersect(&screen)
+                }).filter(|projected| !projected.is_empty());
+                if let Some(projected) = projected {
+                    group::save(images[2].clone(), projected, window);
+                }
+                group::capture(images[0].clone(), source, window);
+                if let Some(projected) = projected {
+                    let inverse = group::Transform { zoom: [1. / zx, 1. / zy], ..Default::default() };
+                    if let Some(effect) = inverse.effect(&images[2], projected, [-by[0] / zx, -by[1] / zy], 1., source) {
+                        window.paint_backdrop_effect(Rc::new(effect));
+                    }
+                }
+                let mask = source.map(|v| gpui::px(v.as_f32() / scale));
+                window.with_content_mask(Some(gpui::ContentMask { bounds: mask }), |window| {
+                    self.paint_items(items.clone(), &mut letters, window, cx);
+                });
+                group::capture(images[1].clone(), source, window);
+                window.paint_backdrop_effect(Rc::new(group::page_effect(images[0].clone(), offset, 1., source, true)));
+                if let Some(effect) = shape.effect(&images[1], source, by, opacity, target) {
+                    window.paint_backdrop_effect(Rc::new(effect));
+                }
+            }
+        }
+    }
+
     pub(in crate::desktop) fn compose(&self, window: &mut Window, cx: &mut App) {
         let navigation = self.navigation.as_ref().unwrap();
         let plan = &navigation.plan;
@@ -773,7 +872,7 @@ impl Scene {
                 if let Layer::Texture(image, area) = &navigation.layers[i] { group::capture(image.clone(), *area, window); }
             }
         }
-        navigation.present(self.time, direct.then_some(self), window, cx);
+        navigation.present(self.time, self, direct, window, cx);
         crate::desktop::frame_log::motion(|| plan.tracks.iter().any(|track| {
             self.time > track.anchor && track.position(self.time) != track.position(track.anchor)
         }));
@@ -841,9 +940,9 @@ impl Navigation {
         self.layers.iter().map(Layer::bytes).sum()
     }
 
-    fn present(&self, time: f64, direct: Option<&Scene>, window: &mut Window, cx: &mut App) {
+    fn present(&self, time: f64, scene: &Scene, direct: bool, window: &mut Window, cx: &mut App) {
         let pose = |i: usize| self.plan.sample(self.plan.spans[i].tracks, time, self.finger);
-        if direct.is_none() && self.plan.opaque && let [Layer::Texture(base, _), middle @ .., Layer::Texture(image, _)] = self.layers.as_slice()
+        if !direct && self.plan.opaque && let [Layer::Texture(base, _), middle @ .., Layer::Texture(image, _)] = self.layers.as_slice()
             && matches!(middle, [] | [Layer::Dim(_)]) {
             let dim = if let [Layer::Dim(alpha)] = middle { alpha * pose(1).1 } else { 0. };
             let i = self.layers.len() - 1;
@@ -856,7 +955,7 @@ impl Navigation {
             }
         }
         let mut start = 0;
-        if direct.is_none() && self.plan.opaque && let [Layer::Texture(base, _), Layer::Glass(glass, panel), tail @ ..] = self.layers.as_slice()
+        if !direct && self.plan.opaque && let [Layer::Texture(base, _), Layer::Glass(glass, panel), tail @ ..] = self.layers.as_slice()
             && !glass.opening() {
             let (by, opacity, clip, _) = pose(1);
             let offset = gpui::point(gpui::px(by[0]), gpui::px(by[1]));
@@ -897,10 +996,14 @@ impl Navigation {
             std::iter::repeat_n(self.plan.sample(spans[0].tracks, time, self.finger), spans.len())
         });
         let mut layers = self.layers.iter().enumerate().skip(start).zip(poses).map(|((i, layer), pose)| (i, layer, pose)).peekable();
+        let mut previous = 0;
         while let Some((i, layer, (by, opacity, clip, shape))) = layers.next() {
+            let current = self.plan.spans[i].tracks;
+            self.plan.modal_edge(previous, current, time, &mut batch, window);
+            previous = current;
             if clip.is_empty() || opacity <= 0. { continue; }
             if let Layer::Texture(image, area) = layer {
-                if let Some(scene) = direct {
+                if direct {
                     scene.paint_translated(self.plan.spans[i].items.clone(), by, self.plan.scale, clip, window, cx);
                     continue;
                 }
@@ -931,6 +1034,9 @@ impl Navigation {
             if let Some(effect) = batch.take() { window.paint_backdrop_effect(Rc::new(effect)); }
             match layer {
                 Layer::Texture(..) => unreachable!(),
+                Layer::Live => scene.paint_items(self.plan.spans[i].items.clone(), &mut text::Letters::default(), window, cx),
+                Layer::Tiles(images, area, backdrop) => scene.paint_tiles(
+                    self.plan.spans[i].items.clone(), images, *area, backdrop.then(|| group::full(self.plan.size)), (by, opacity, clip, shape), window, cx),
                 Layer::Stroke(width, color) => {
                     let [l,t,w,h] = shape.rect.map(|v| v * shape.zoom[0] / self.plan.scale);
                     let bounds = super::rect(l + by[0] / self.plan.scale, t + by[1] / self.plan.scale, w, h);
@@ -961,7 +1067,7 @@ impl Navigation {
                     }
                     live.place(live.bounds.map(|v| v * zoom) + offset, zoom, opacity);
                     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                        if direct.is_some() { live.paint_opening(window, cx); } else { live.paint(window); }
+                        if direct { live.paint_opening(window, cx); } else { live.paint(window); }
                     });
                 }
                 Layer::Glass(glass, _) => {
@@ -973,6 +1079,7 @@ impl Navigation {
                 }
             }
         }
+        self.plan.modal_edge(previous, 0, time, &mut batch, window);
         if let Some(effect) = batch { window.paint_backdrop_effect(Rc::new(effect)); }
     }
 }
@@ -1096,7 +1203,7 @@ mod navigation_tests {
         clock.commit(5., &[Change { layer, property, destination: 0., timing: Some(timing), frames: None, token: None }], &mut out);
         let curve = clock.finite_track(layer, property).unwrap();
         let spec = LoomPageTrack { target, time: 5., width: 120., height: 90., ..Default::default() };
-        let track = Track { clock: Some(curve), spec, anchor: 10., continuation: None, finger: None };
+        let track = Track { modal: None, clock: Some(curve), spec, anchor: 10., continuation: None, finger: None };
         for tick in 0..=90 {
             let time = f64::from(tick) / 90.;
             clock.advance(5. + time, &mut out);
@@ -1148,7 +1255,7 @@ mod navigation_tests {
         let property = Property::PositionX;
         timeline.commit(7., &[Change { layer, property, destination: 10., timing: Some(timing),
             frames: Some(Arc::new(frames)), token: None }], &mut Output::default());
-        let mut next = Track { clock: timeline.finite_track(layer, property), spec: LoomPageTrack { time: 7., ..old.spec },
+        let mut next = Track { modal: None, clock: timeline.finite_track(layer, property), spec: LoomPageTrack { time: 7., ..old.spec },
             anchor: 10.5, continuation: None, finger: None };
         next.follow(&old);
         assert_eq!(next.position(10.5), old.position(10.5));

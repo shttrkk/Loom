@@ -505,7 +505,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
     let (mut scene, source) = frame;
     #[cfg(feature = "desktop")]
     SHOWN.with_borrow(|shown| scene.catch_up(shown.as_ref().filter(|shown| shown.window == window.window_handle()).map(|shown| &shown.scene)));
-    if drawn && !retry && !SHOWN.with_borrow(|s| scene.hand_over(s.as_ref().filter(|s| s.window == window.window_handle()).map(|s| &s.scene), window.scale_factor())) {
+    if drawn && !SHOWN.with_borrow(|s| scene.hand_over(s.as_ref().filter(|s| s.window == window.window_handle()).map(|s| &s.scene), window.scale_factor())) && !retry {
         return stage_attempt(bounds, window, cx, Some(staged_at()), true);
     }
     if drawn && !scene.handing_over()

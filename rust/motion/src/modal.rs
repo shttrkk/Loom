@@ -452,7 +452,8 @@ pub struct ModalMorphPlayer {
     start: Option<f64>,
     scale: f64,
     keyframes: bool,
-    shown: Rect,
+    shown: ModalMorphFrame,
+    holding: bool,
     playing: bool,
 }
 pub struct Tick {
@@ -489,15 +490,18 @@ impl ModalMorphPlayer {
         let morph = Morph { control, style, content_size: size, anchor, landing };
         let mut run = ModalMorphRun::new(opening, landing.is_some());
         let motion = ModalMotion::transition(control, modal, opening, starting);
-        let shown = motion.sample(0.).0;
+        let shown = morph.frame(&motion, 0.);
         run.play(motion);
-        Some(Self { morph, run, start: None, scale: 1., keyframes, shown, playing: true })
+        Some(Self { morph, run, start: None, scale: 1., keyframes, shown, holding: false, playing: true })
     }
     pub fn set_shadow_opacity(&mut self, opacity: f64) {
         self.morph.style.shadow_opacity = opacity;
     }
     pub fn presented_opening_frame(&self) -> Option<Rect> {
-        self.run.is_opening().then_some(self.shown)
+        self.run.is_opening().then_some(self.shown.rect)
+    }
+    pub fn presented(&self) -> ModalMorphFrame {
+        self.shown
     }
     pub fn content_size(&self) -> Size {
         self.morph.content_size
@@ -513,7 +517,7 @@ impl ModalMorphPlayer {
         let next =
             self.run.retargeted(modal, springs(true), || self.start.map_or(0., |t| elapsed(now, t, self.scale)))?;
         self.morph.content_size = content_size(size);
-        self.shown = next.sample(0.).0;
+        self.shown = self.morph.frame(&next, 0.);
         self.run.play(next);
         self.track(scale, capacity)
     }
@@ -530,17 +534,26 @@ impl ModalMorphPlayer {
     }
     pub fn end(&mut self, generation: u64) -> (Stop, Option<Finish>) {
         let stop = self.run.stopped(generation);
+        if stop == Stop::Waits { self.holding = true; }
         (stop, if stop == Stop::Finishes { self.run.finish() } else { None })
+    }
+    pub fn begin(&mut self, now: f64) -> f64 {
+        *self.start.get_or_insert(now)
+    }
+    pub fn present(&mut self, now: f64) -> Option<ModalMorphFrame> {
+        let start = self.begin(now);
+        let motion = self.run.motion()?;
+        let fraction = if self.holding { 1. } else { min(1., elapsed(now, start, 1.) / motion.playback(1.).0) };
+        let frame = self.morph.frame(motion, fraction);
+        self.shown = frame;
+        Some(frame)
     }
     pub fn advance(&mut self, now: f64) -> Option<Tick> {
         if !self.playing {
             return None;
         }
-        let motion = self.run.motion()?;
-        let fraction = min(1., elapsed(now, *self.start.get_or_insert(now), 1.) / motion.playback(1.).0);
-        let frame = self.morph.frame(motion, fraction);
-        self.shown = frame.rect;
-        let completed = fraction == 1.;
+        let frame = self.present(now)?;
+        let completed = frame.fraction == 1.;
         self.playing = !completed;
         let finish = if completed { self.end(self.run.generation).1 } else { None };
         Some(Tick { frame, finish, completed })

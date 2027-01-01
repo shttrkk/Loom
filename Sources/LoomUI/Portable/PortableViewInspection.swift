@@ -243,7 +243,7 @@ public extension LoomView {
     }
 
     internal func takesPointer(_ event: LoomInputEvent) -> Bool {
-        let point = convert(event.locationInWindow, from: nil)
+        let point = pointerPoint(event.locationInWindow)
         switch event.eventKind {
         case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event) || onHostPrimaryPointer?(event, point) == true
         case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true
@@ -254,12 +254,12 @@ public extension LoomView {
 
     internal func surfaceTakes(_ event: LoomInputEvent) -> Bool {
         updateIfPending()
-        return surface.deliver(event, at: convert(event.locationInWindow, from: nil))
+        return surface.deliver(event, at: pointerPoint(event.locationInWindow))
     }
 
     internal func takesFirstPress(_ event: LoomInputEvent) -> Bool {
         guard let firstMouse else { return true }
-        return deepestElement(at: convert(event.locationInWindow, from: nil)) { [.timePicker, .codeField, .keyEntry].contains($0.kind) } != nil || firstMouse(event)
+        return deepestElement(at: pointerPoint(event.locationInWindow)) { [.timePicker, .codeField, .keyEntry].contains($0.kind) } != nil || firstMouse(event)
     }
 
     func showInputCaptureHint() { surface.showInputCaptureHint() }

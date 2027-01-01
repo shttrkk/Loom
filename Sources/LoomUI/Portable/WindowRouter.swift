@@ -88,8 +88,13 @@ extension LoomViewWindow: LoomRoutedWindow {
         if hit != nil { return true }
         let taker = path.first { view in
             guard isPress, let page = view as? LoomView else { return (view as? LoomMagnifyView)?.takesPointer(event) == true }
-            return event.eventKind != .primaryDown || page.takesClick(at: page.convert(event.locationInWindow, from: nil))
+            return event.eventKind != .primaryDown || page.takesClick(at: page.pointerPoint(event.locationInWindow))
         } ?? nil
+        if let page = taker as? LoomView, page.travelsWithModal, event.eventKind == .primaryDown || dragTarget === page {
+            dragTarget = event.eventKind == .primaryUp ? nil : page
+            page.deliver(event)
+            return true
+        }
         if event.eventKind == .primaryDown { dragTarget = taker }
         return taker is LoomMagnifyView
     }
