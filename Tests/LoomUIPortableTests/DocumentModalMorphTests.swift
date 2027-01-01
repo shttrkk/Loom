@@ -1,5 +1,4 @@
 #if LOOM_PORTABLE
-import CLoomBridge
 import LoomApp; import LoomBridge
 import LoomCompiler
 import LoomCore
@@ -257,6 +256,16 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         XCTAssertTrue(holds.isEmpty)
     }
 
+    private func observeMorphs() -> () -> LoomDocumentModal.MorphRequest? {
+        let morph = LoomDocumentModal.host.morph
+        var latest: LoomDocumentModal.MorphRequest?
+        LoomDocumentModal.host.morph = { request in
+            latest = request
+            return morph(request)
+        }
+        return { latest }
+    }
+
     func testMenuSnapshotMorphsTheNextModalOnce() throws {
         defer { LoomModalMorphContext.clear() }
         let shot = try XCTUnwrap(LoomPixelImage.bgra(width: 4, height: 4, bytesPerRow: 16, pixels: [UInt8](repeating: 255, count: 64), space: LoomRasterSpace.sRGB))
@@ -265,8 +274,10 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         first.show()
         first.dismiss(.noneDelayed(duration: 0))
         pass(0.1)
+        let request = observeMorphs()
         let second = present()
-        XCTAssertEqual(bubble(of: second)?.frame, CGRect(x: 10, y: 15, width: 40, height: 20))
+        XCTAssertNotNil(bubble(of: second))
+        XCTAssertEqual(request()?.control, CGRect(x: 10, y: 15, width: 40, height: 20))
         XCTAssertNil(LoomModalMorphContext.consumeSnapshot())
         let owner = LoomPresentationHost(frame: CGRect(x: 30, y: 40, width: 70, height: 28))
         window.root.addSubview(owner)
@@ -310,10 +321,11 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         let motion = try XCTUnwrap(LoomModalBubble(XCTUnwrap(morphs.last).request))
         pass(0)
         pass(0.1)
-        XCTAssertNotEqual(layer.position, CGPoint(x: 25, y: 25))
+        XCTAssertNotNil(LoomHostMotion.flight(for: layer))
         XCTAssertTrue(LoomHostMotion.isRunning)
         motion.cancel()
         XCTAssertFalse(LoomHostMotion.isRunning)
+        XCTAssertNil(LoomHostMotion.flight(for: layer))
         XCTAssertEqual(layer.position, CGPoint(x: 25, y: 25))
         XCTAssertTrue(modal.rootView.containerHost.superview === modal.rootView.loomView)
         XCTAssertEqual(modal.rootView.containerHost.frame, place)
@@ -323,7 +335,6 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         modal.rootView.containerHost.superview?.superview as? LoomNativeContainerView
     }
 
-    private func boxes(of modal: LoomDocumentModal) -> [LoomView] { modal.rootView.loomView.subviews.compactMap { $0 as? LoomView } }
 
     private func picture(of modal: LoomDocumentModal) -> SimpleLayer? {
         bubble(of: modal)?.subviews.compactMap { ($0 as? LoomLayerView)?.hosted }.first { $0.contents != nil }
@@ -338,40 +349,16 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         return frame
     }
 
-    private struct SharedMotion {
-        let player: LoomBridgeObject, duration: Double
-
-        func sample(at fraction: Double) -> ModalMorphFrame { player.use { loom_modal_advance($0, duration * fraction, 0).frame } }
-    }
-
-    private func motion(opening: Bool, control: CGRect, modal: CGRect) -> SharedMotion {
-        let style = ModalMorphStyle(cornerRadius: 0, controlCornerRadius: 0, controlCorners: 0, borderWidth: 0, backgroundAlpha: 1, hasControl: false)
-        var frame = ModalMorphFrame()
-        let start = loom_modal_player(style, .init(control), .init(modal), opening, .init(modal), false, .init(width: modal.width, height: modal.height), .init(), .init(), false, true, 1, &frame, 1)
-        return SharedMotion(player: try! LoomBridgeObject(start.answer), duration: start.track.duration)
-    }
-
-    private let control = CGRect(x: 40, y: 500, width: 80, height: 30)
-    private let place = CGRect(x: 250, y: 200, width: 300, height: 200)
-
     func testAModalMovesFromItsControlToItsPlaceByTheSharedMotion() throws {
-        let modal = present(source: { [source] in source }), bubble = try XCTUnwrap(bubble(of: modal)), motion = motion(opening: true, control: control, modal: place)
-        XCTAssertEqual(bubble.frame, control)
+        let modal = present(source: { [source] in source }), bubble = try XCTUnwrap(bubble(of: modal))
+        let lens = try XCTUnwrap(modal.rootView.containerHost.superview)
+        XCTAssertNotNil(LoomHostMotion.flight(for: lens))
         XCTAssertEqual(source.alphaValue, 0)
         XCTAssertTrue(window.focusTarget === content.view)
         pass(0)
-        for step in 1 ..< 8 {
-            pass(motion.duration / 8)
-            let frame = motion.sample(at: Double(step) / 8).rect
-            XCTAssertEqual(bubble.frame.minX, frame.minX, accuracy: 0.01)
-            XCTAssertEqual(bubble.frame.maxY, frame.maxY, accuracy: 0.01)
-            let shown = shownContent(), both = shown.union(bubble.frame)
-            XCTAssertEqual(both.width, shown.width, accuracy: 0.02, "the content fills the bubble")
-            XCTAssertEqual(both.height, shown.height, accuracy: 0.02, "the content fills the bubble")
-        }
-        pass(motion.duration / 4)
+        pass(2)
         XCTAssertNil(bubble.superview)
-        XCTAssertTrue(boxes(of: modal).isEmpty)
+        XCTAssertNil(LoomHostMotion.flight(for: lens))
         XCTAssertTrue(modal.rootView.containerHost.superview === modal.rootView.loomView)
         XCTAssertEqual(modal.rootView.containerHost.frame, place)
         XCTAssertEqual(shownContent(), place)
@@ -387,17 +374,17 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         pass(0)
         pass(2)
         source.frame.origin = CGPoint(x: 400, y: 100)
+        let closing = observeMorphs()
         modal.dismiss()
         let bubble = try XCTUnwrap(bubble(of: modal)), target = CGRect(x: 400, y: 100, width: 80, height: 30)
         XCTAssertEqual(bubble.frame, place)
+        XCTAssertEqual(closing()?.control, target)
         pass(0)
-        pass(motion(opening: false, control: target, modal: place).duration / 2)
-        XCTAssertLessThan(bubble.frame.width, 200)
+        pass(0.05)
         XCTAssertEqual(source.alphaValue, 0)
         pass(2)
-        XCTAssertEqual(bubble.frame, target)
-        XCTAssertEqual(source.alphaValue, 1)
         XCTAssertTrue(content.isDetached)
+        XCTAssertEqual(source.alphaValue, 1)
         pass(1)
         XCTAssertNil(modal.rootView.window)
         XCTAssertNil(content.view.window)
@@ -408,7 +395,7 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         pass(0)
         pass(0.05)
         modal.dismiss()
-        XCTAssertEqual(boxes(of: modal).count, 1)
+        XCTAssertEqual(modal.rootView.loomView.subviews.filter { $0 is LoomNativeContainerView }.count, 1)
         XCTAssertEqual(source.alphaValue, 0)
         XCTAssertNotNil(bubble(of: modal))
         pass(0)
@@ -424,14 +411,14 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         let modal = present(source: { [source] in source }), bubble = try XCTUnwrap(bubble(of: modal))
         pass(0)
         pass(0.08)
-        let shown = bubble.frame
+        let lens = try XCTUnwrap(modal.rootView.containerHost.superview)
+        let flight = try XCTUnwrap(LoomHostMotion.flight(for: lens))
         modal.resize(to: CGSize(width: 400, height: 320))
-        XCTAssertEqual(bubble.frame.midX, shown.midX, accuracy: 0.01)
-        XCTAssertEqual(bubble.frame.width, shown.width, accuracy: 0.01)
+        XCTAssertEqual(bubble.frame, CGRect(x: 200, y: 140, width: 400, height: 320))
         XCTAssertEqual(modal.rootView.containerHost.frame.size, CGSize(width: 400, height: 320))
         XCTAssertEqual(modal.rootView.containerHost.superview?.frame.size, CGSize(width: 400, height: 320))
         pass(0)
-        XCTAssertEqual(bubble.frame.width, shown.width, accuracy: 0.01)
+        XCTAssertEqual(LoomHostMotion.flight(for: lens), flight)
         pass(2)
         XCTAssertNil(bubble.superview)
         XCTAssertEqual(shownContent(), CGRect(x: 200, y: 140, width: 400, height: 320))
@@ -502,20 +489,14 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         pass(0)
         pass(2)
         source.removeFromSuperview()
-        let morph = LoomDocumentModal.host.morph
-        var closing: LoomDocumentModal.MorphRequest?
-        LoomDocumentModal.host.morph = { request in
-            closing = request
-            return morph(request)
-        }
+        let closing = observeMorphs()
         modal.dismiss()
-        XCTAssertEqual(closing?.controlCornerRadius, 9)
-        XCTAssertEqual(closing?.controlCorners, [.layerMinXMinYCorner])
-        let bubble = try XCTUnwrap(bubble(of: modal))
+        XCTAssertEqual(closing()?.controlCornerRadius, 9)
+        XCTAssertEqual(closing()?.controlCorners, [.layerMinXMinYCorner])
+        XCTAssertNotNil(picture(of: modal))
         pass(0)
         pass(2)
-        XCTAssertEqual(bubble.frame, control)
-        XCTAssertEqual(try XCTUnwrap(picture(of: modal)).opacity, 1)
+        XCTAssertEqual(closing()?.control, control)
         XCTAssertTrue(content.isDetached)
     }
 
@@ -560,18 +541,23 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         XCTAssertTrue(window.root.hitTest(CGPoint(x: 5, y: 5)) === modal.rootView.loomView)
     }
 
-    func testThePictureOfTheControlFadesIntoTheContent() throws {
+    func testThePictureAndContentShareAFlightInBothDirections() throws {
         source.backgroundColor = .black
         let modal = present(source: { [source] in source }), picture = try XCTUnwrap(picture(of: modal))
         XCTAssertEqual(picture.frame, CGRect(origin: .zero, size: control.size))
-        XCTAssertEqual([picture.opacity, Float(modal.rootView.containerHost.superview?.alphaValue ?? 1)], [1, 0])
+        func checkSurfaces() throws {
+            let lens = try XCTUnwrap(modal.rootView.containerHost.superview)
+            let image = try XCTUnwrap(bubble(of: modal)?.subviews.first { $0 is LoomLayerView })
+            XCTAssertEqual(try XCTUnwrap(LoomHostMotion.flight(for: lens)), LoomHostMotion.flight(for: image))
+        }
+        try checkSurfaces()
         pass(0)
         pass(2)
         modal.dismiss()
-        XCTAssertEqual(try XCTUnwrap(self.picture(of: modal)).opacity, 0)
+        try checkSurfaces()
         pass(0)
         pass(2)
-        XCTAssertEqual(try XCTUnwrap(self.picture(of: modal)).opacity, 1)
+        XCTAssertTrue(content.isDetached)
     }
 
     func testAControlThatMayNotBeCapturedOpensTheModalWithoutAPicture() throws {
@@ -596,12 +582,13 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
     func testARegionGivesItsPictureAndItsCorners() throws {
         source.backgroundColor = .black
         window.backingScaleFactor = 2
+        let request = observeMorphs()
         let modal = present(region: { [source] in .init(view: source, rect: CGRect(x: 10, y: 5, width: 20, height: 12), cornerRadius: 4) })
         let layer = try XCTUnwrap(picture(of: modal)), image = try XCTUnwrap(layer.picture)
         XCTAssertEqual([layer.cornerRadius, layer.masksToBounds ? 1 : 0], [4, 1])
         XCTAssertEqual([image.width, image.height], [40, 24])
-        XCTAssertEqual(try XCTUnwrap(bubble(of: modal)).frame, CGRect(x: 50, y: 505, width: 20, height: 12))
-        XCTAssertEqual(bubble(of: modal)?.cornerRadius, 4)
+        XCTAssertEqual(request()?.control, CGRect(x: 50, y: 505, width: 20, height: 12))
+        XCTAssertEqual(request()?.controlCornerRadius, 4)
     }
 
     func testAControlOfAModalOpenedAgainWhileItClosesComesBack() throws {
@@ -643,33 +630,20 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         }
     }
 
-    func testTheShadowGrowsWithTheBubbleAndTheBorderLiesOverIt() throws {
+    func testBorderAndCornersStayOnOneFlightWhenTheWindowResizes() throws {
         content.border = 2
         source.cornerRadius = 8
         source.maskedCorners = [.layerMinXMinYCorner]
-        let modal = present(source: { [source] in source }), bubble = try XCTUnwrap(bubble(of: modal)), layers = modal.rootView.loomView.subviews.suffix(3)
-        XCTAssertTrue(layers.dropFirst().first === bubble)
-        XCTAssertEqual(boxes(of: modal).count, 2)
-        XCTAssertEqual(bubble.backgroundColor, .white)
-        XCTAssertTrue(bubble.masksToBounds)
-        func look(_ index: Int, _ key: String) -> Value? {
-            guard case let .record(fields)? = boxes(of: modal)[index].runtime.value(of: "look") else { return nil }
-            return fields[key]
-        }
-        XCTAssertEqual(look(0, "corners"), .list([.double(8), .double(0), .double(0), .double(0)]))
-        XCTAssertEqual(bubble.maskedCorners, [.layerMinXMinYCorner])
-        XCTAssertEqual([look(0, "shadow"), look(1, "line")], [.double(0), .double(0)])
-        pass(0)
-        pass(motion(opening: true, control: control, modal: place).duration / 2)
-        XCTAssertGreaterThan(try XCTUnwrap(look(0, "shadow")?.asDouble), 0.2)
-        XCTAssertGreaterThan(try XCTUnwrap(look(0, "blur")?.asDouble), 0)
-        XCTAssertEqual(try XCTUnwrap(look(1, "line")?.asDouble), 2, accuracy: 0.01)
-        XCTAssertEqual(look(0, "line"), .double(0))
-        XCTAssertEqual(look(1, "shadow"), .double(0))
-        XCTAssertEqual(look(0, "rect"), LoomDocumentModal.rectValue(bubble.frame))
-        XCTAssertEqual(bubble.maskedCorners, .all)
+        let request = observeMorphs()
+        let modal = present(source: { [source] in source })
+        XCTAssertEqual(request()?.borderWidth, 2)
+        XCTAssertEqual(request()?.controlCornerRadius, 8)
+        XCTAssertEqual(request()?.controlCorners, [.layerMinXMinYCorner])
+        let lens = try XCTUnwrap(modal.rootView.containerHost.superview)
+        let flight = try XCTUnwrap(LoomHostMotion.flight(for: lens))
         window.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
-        XCTAssertEqual(boxes(of: modal).map(\.frame.size), [CGSize(width: 900, height: 700), CGSize(width: 900, height: 700)])
+        XCTAssertEqual(LoomHostMotion.flight(for: lens), flight)
+        XCTAssertFalse(modal.rootView.loomView.subviews.contains { $0 is LoomView })
     }
 
     func testStackedModalsPassTheDimAndTheBlurOn() throws {
@@ -703,13 +677,8 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         layer.isHidden = true
         modal.dismiss()
         XCTAssertFalse(layer.isHidden)
-        XCTAssertEqual(layer.position, CGPoint(x: 25 + 400 - 35, y: 25 + 300 - 45))
-        let bubble = try XCTUnwrap(bubble(of: modal))
+        XCTAssertNotNil(LoomHostMotion.flight(for: layer))
         pass(0)
-        for _ in 0 ..< 200 where layer.position.x > 40 {
-            XCTAssertEqual(bubble.backgroundColor.alpha, 1, "the bubble covers a control that is scrolled out of sight")
-            pass(0.01)
-        }
         pass(2)
         XCTAssertEqual(layer.position, CGPoint(x: 25, y: 25))
         XCTAssertTrue(content.isDetached)

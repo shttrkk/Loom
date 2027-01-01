@@ -565,14 +565,14 @@ public final class LoomDocumentModal: NSObject {
         let opening = onClose == nil
         guard !opening || content != nil else { return }
         let border = morphBorder
-        let startingFrame = liveControl == nil ? nil : morph?.presentedOpeningFrame
-        if !opening { morph?.cancel() }
+        let previous = opening ? nil : morph
+        previous?.cancel()
         rootView.isMorphing = true
         rootView.set(["morphing": .bool(true)])
         let request = MorphRequest(opening: opening, host: rootView.loomView, liveContent: rootView.containerHost, restore: { [weak self] view in self?.restoreContainer(view) },
             image: image, background: content?.modalBackgroundColor, borderWidth: border.width, borderColor: border.color,
             cornerRadius: content?.modalCornerRadius ?? Self.metrics.dimension("morphCorner"), controlCornerRadius: shape.radius, controlCorners: shape.corners,
-            control: shape.rect, modal: rootView.containerFrame, liveControl: liveControl, startingFrame: startingFrame, completion: { [weak self] in
+            control: shape.rect, modal: rootView.containerFrame, liveControl: liveControl, startingFrame: previous?.presentedOpeningFrame, completion: { [weak self] in
                 self?.morph = nil
                 onClose?()
             })

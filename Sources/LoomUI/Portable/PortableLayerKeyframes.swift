@@ -165,7 +165,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
 }
 
 extension SimpleLayer: LoomKeyframeTarget {
-    package var windowRuns: [(UInt64, UInt8)] { runs == nil ? [] : windowFrames.filter { $0.1 != 6 } }
+    package var windowRuns: [(UInt64, UInt8)] { LoomHostMotion.flight(for: self).map { [($0, UInt8(2))] } ?? (runs == nil ? [] : windowFrames.filter { $0.1 != 6 }) }
     package var windowFrames: [(UInt64, UInt8)] {
         guard (self as? LoomViewLayer)?.press == nil, (self as? LoomViewLayer)?.slotPose == nil, affineTransform.isIdentity,
               !isConcealed, !isBackfaceHidden, shownContent == nil else { return [] }

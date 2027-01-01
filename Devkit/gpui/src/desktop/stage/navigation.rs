@@ -1,7 +1,9 @@
 use super::{Scene, Shape, Stage, cycle, group, stage, staged_at, text};
 use crate::desktop::glass::Panel;
 use gpui::{App, Bounds, EffectContents, EffectFormat, EffectImage, EffectTexture, ScaledPixels, Window};
-use loom_bridge::FiniteTrack;
+use loom_bridge::{FiniteTrack, ModalSurface, WindowModal};
+
+mod modal;
 use loom_render::motion::pages::{StageGeometry, SwipePhase, SwipeTracker};
 use loom_render::{presentation::{Motion, Sample}, runtime::PageLayout};
 use safer_ffi::prelude::*;
@@ -64,6 +66,7 @@ struct SheetContact {
 struct Track {
     spec: LoomPageTrack,
     clock: Option<FiniteTrack>,
+    modal: Option<WindowModal>,
     anchor: f64,
     continuation: Option<Motion>,
     finger: Option<SheetContact>,
@@ -72,10 +75,12 @@ struct Track {
 impl Track {
     fn end(&self) -> f64 {
         if self.finger.is_some() { return self.anchor; }
+        if let Some(modal) = &self.modal { return self.anchor + (modal.end - self.spec.time); }
         self.continuation.map_or(self.anchor + self.clock.as_ref().map_or(0., |c| c.end - self.spec.time), |motion| motion.end_time())
     }
 
     fn position(&self, time: f64) -> f64 {
+        if self.modal.is_some() { return 1.; }
         if let Some(finger) = self.finger { return finger.sample.position; }
         match self.continuation {
             Some(motion) => motion.sample(time).position,
@@ -172,23 +177,32 @@ pub(in crate::desktop) fn reject() {
 
 pub(crate) fn offer(spec: LoomPageTrack) -> bool {
     if spec.extent != 0. { return stage(|s| s.offer(spec, None)); }
-    let Some(clock) = loom_bridge::window_track(spec.clock, spec.layer, spec.axis(), spec.tracks) else {
-        stage(|s| s.navigation.tracks.clear());
-        return false;
-    };
-    stage(|s| s.offer(spec, clock))
+    let Some(running) = loom_bridge::window_track_count(spec.clock) else { return false };
+    let clock = loom_bridge::window_track(spec.clock, spec.layer, spec.axis(), running);
+    stage(|s| {
+        if !s.offer(spec, clock) { return false; }
+        let tracks = &mut s.navigation.tracks;
+        if tracks.len() == spec.tracks && tracks.iter().filter(|t| t.clock.is_some()).count() != running {
+            tracks.clear();
+            return false;
+        }
+        true
+    })
 }
 
 impl Stage {
     pub(in crate::desktop) fn offer(&mut self, spec: LoomPageTrack, clock: impl Into<Option<FiniteTrack>>) -> bool {
         let clock = clock.into();
+        let modal = if clock.is_none() && spec.property == 2 {
+            loom_bridge::window_modal(spec.layer, spec.view, spec.time)
+        } else { None };
         let draft = &mut self.navigation;
         let size = [self.frame.viewport.size.width, self.frame.viewport.size.height].map(|side| (f32::from(side) * self.scale).ceil() as u32);
         if !self.is_painting || draft.rejected || !super::loom_glass_supported() || super::SHOWS_DAMAGE.get()
             || ![spec.time, spec.target, spec.base, spec.shape_x, spec.shape_y, spec.shape_width, spec.shape_height, spec.stroke_width, spec.width, spec.height, spec.grip_left, spec.grip_width, spec.left, spec.top, spec.extent, spec.distance, spec.speed, spec.depth, spec.active_x, spec.previous_x].into_iter().all(f64::is_finite)
             || spec.property > 12 || spec.property >= 5 && (spec.shape_width <= 0. || spec.shape_height <= 0.)
             || spec.width <= 0. || spec.height <= 0. || clock.as_ref().is_some_and(|c| !c.end.is_finite() || c.end <= spec.time)
-            || clock.is_none() && (spec.extent <= 0. || spec.depth <= 0. || spec.tracks != 2 || spec.property != 0)
+            || clock.is_none() && modal.is_none() && (spec.extent <= 0. || spec.depth <= 0. || spec.tracks != 2 || spec.property != 0)
             || !(1..=MAX_TRACKS).contains(&spec.tracks) || spec.first >= spec.end || spec.end > spec.views
             || draft.tracks.len() >= spec.tracks || bytes(size, 1).is_none()
             || draft.tracks.iter().any(|other| other.spec.view == spec.view && other.spec.property == spec.property
@@ -198,7 +212,7 @@ impl Stage {
             return false;
         }
         draft.size = size;
-        let mut track = Track { spec, clock, anchor: staged_at(), continuation: None, finger: None };
+        let mut track = Track { spec, clock, modal, anchor: staged_at(), continuation: None, finger: None };
         track.release_section();
         draft.tracks.push(track);
         true
@@ -254,7 +268,7 @@ impl Draft {
             masks[child as usize] = self.mask(index);
         }
         let fades = self.tracks.iter().enumerate().fold(0u16, |mask, (i, track)| {
-            if track.spec.property == 2 { mask | (1 << i) } else { mask }
+            if track.spec.property == 2 && track.modal.is_none() { mask | (1 << i) } else { mask }
         });
         let mut previous = 0;
         let mut child = root;
@@ -324,6 +338,7 @@ impl Plan {
         let scale = f64::from(self.scale);
         let mut clip = [0., 0., f64::from(self.size[0]), f64::from(self.size[1])];
         let mut clipped = None;
+        let mut modal = false;
         for (i, track) in self.tracks.iter().enumerate().rev() {
             if mask & (1 << i) == 0 { continue; }
             let spec = track.spec;
@@ -338,6 +353,20 @@ impl Plan {
                 clip[1] = clip[1].max((spec.top * vertical + y) * scale);
                 clip[2] = clip[2].min(((spec.left + spec.width) * zoom + x) * scale);
                 clip[3] = clip[3].min(((spec.top + spec.height) * vertical + y) * scale);
+            }
+            if let Some(flight) = &track.modal {
+                if flight.surface == ModalSurface::Dim && self.tracks.iter().enumerate().any(|(index, other)|
+                    mask & (1 << index) != 0 && other.spec.layer == spec.layer && other.spec.view != spec.view) { continue; }
+                if let Some(pose) = track.modal_pose(time, scale) {
+                    modal = true;
+                    x += pose.offset[0] * zoom;
+                    y += pose.offset[1] * vertical;
+                    zoom *= pose.zoom[0];
+                    vertical *= pose.zoom[1];
+                    opacity *= pose.alpha;
+                    if let Some(cut) = pose.clip { shape = cut; }
+                }
+                continue;
             }
             match spec.property {
                 0 => x += (value - spec.base) * zoom,
@@ -368,7 +397,7 @@ impl Plan {
         }
         let [l, t, r, b] = clip.map(|v| ScaledPixels::from(v.round() as f32));
         shape.zoom = [zoom as f32, vertical as f32];
-        let offset = [x, y].map(|v| if zoom == 1. && vertical == 1. { (v * scale).round() as f32 } else { (v * scale) as f32 });
+        let offset = [x, y].map(|v| if !modal && zoom == 1. && vertical == 1. { (v * scale).round() as f32 } else { (v * scale) as f32 });
         (offset, opacity as f32, Bounds::from_corners(gpui::point(l, t), gpui::point(r, b)), shape)
     }
 }
@@ -516,8 +545,8 @@ impl Scene {
         if self.parts.iter().any(|part| !spans.iter().any(|s| s.fixed.is_empty() && s.items.start <= part.items.start && s.items.end >= part.items.end)) { return false; }
         let old = previous.and_then(|scene| scene.navigation.as_deref().map(|n| (n, scene)))
             .filter(|(n, _)| n.plan.size == draft.size && n.plan.scale == scale);
-        let finger = if draft.tracks.iter().any(|t| t.clock.is_none()) {
-            if draft.tracks.iter().any(|t| t.clock.is_some()) || draft.tracks.iter().filter(|t| t.spec.active).count() != 1 { return false; }
+        let finger = if draft.tracks.iter().any(|t| t.clock.is_none() && t.modal.is_none()) {
+            if draft.tracks.iter().any(|t| t.clock.is_some() || t.modal.is_some()) || draft.tracks.iter().filter(|t| t.spec.active).count() != 1 { return false; }
             let active = draft.tracks.iter().find(|t| t.spec.active).unwrap();
             let previous = old.and_then(|(n, _)| n.finger.filter(|_| n.plan.tracks.iter().any(|t| t.spec.view == active.spec.view && t.spec.active)));
             Some(previous.unwrap_or_else(|| Finger::begin(active.spec, active.anchor)))
@@ -883,7 +912,11 @@ impl Navigation {
             std::iter::repeat_n(self.plan.sample(spans[0].tracks, time, self.finger), spans.len())
         });
         let mut layers = self.layers.iter().enumerate().skip(start).zip(poses).map(|((i, layer), pose)| (i, layer, pose)).peekable();
+        let mut previous = 0;
         while let Some((i, layer, (by, opacity, clip, shape))) = layers.next() {
+            let current = self.plan.spans[i].tracks;
+            self.plan.modal_edge(previous, current, time, &mut batch, window);
+            previous = current;
             if clip.is_empty() || opacity <= 0. { continue; }
             if let Layer::Texture(image, area) = layer {
                 if let Some(scene) = direct {
@@ -953,6 +986,7 @@ impl Navigation {
                 }
             }
         }
+        self.plan.modal_edge(previous, 0, time, &mut batch, window);
         if let Some(effect) = batch { window.paint_backdrop_effect(Rc::new(effect)); }
     }
 }
@@ -1076,7 +1110,7 @@ mod navigation_tests {
         clock.commit(5., &[Change { layer, property, destination: 0., timing: Some(timing), frames: None, token: None }], &mut out);
         let curve = clock.finite_track(layer, property).unwrap();
         let spec = LoomPageTrack { target, time: 5., width: 120., height: 90., ..Default::default() };
-        let track = Track { clock: Some(curve), spec, anchor: 10., continuation: None, finger: None };
+        let track = Track { modal: None, clock: Some(curve), spec, anchor: 10., continuation: None, finger: None };
         for tick in 0..=90 {
             let time = f64::from(tick) / 90.;
             clock.advance(5. + time, &mut out);
@@ -1128,7 +1162,7 @@ mod navigation_tests {
         let property = Property::PositionX;
         timeline.commit(7., &[Change { layer, property, destination: 10., timing: Some(timing),
             frames: Some(Arc::new(frames)), token: None }], &mut Output::default());
-        let mut next = Track { clock: timeline.finite_track(layer, property), spec: LoomPageTrack { time: 7., ..old.spec },
+        let mut next = Track { modal: None, clock: timeline.finite_track(layer, property), spec: LoomPageTrack { time: 7., ..old.spec },
             anchor: 10.5, continuation: None, finger: None };
         next.follow(&old);
         assert_eq!(next.position(10.5), old.position(10.5));

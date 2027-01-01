@@ -532,15 +532,23 @@ impl ModalMorphPlayer {
         let stop = self.run.stopped(generation);
         (stop, if stop == Stop::Finishes { self.run.finish() } else { None })
     }
+    pub fn begin(&mut self, now: f64) -> f64 {
+        *self.start.get_or_insert(now)
+    }
+    pub fn present(&mut self, now: f64) -> Option<ModalMorphFrame> {
+        let start = self.begin(now);
+        let motion = self.run.motion()?;
+        let fraction = min(1., elapsed(now, start, 1.) / motion.playback(1.).0);
+        let frame = self.morph.frame(motion, fraction);
+        self.shown = frame.rect;
+        Some(frame)
+    }
     pub fn advance(&mut self, now: f64) -> Option<Tick> {
         if !self.playing {
             return None;
         }
-        let motion = self.run.motion()?;
-        let fraction = min(1., elapsed(now, *self.start.get_or_insert(now), 1.) / motion.playback(1.).0);
-        let frame = self.morph.frame(motion, fraction);
-        self.shown = frame.rect;
-        let completed = fraction == 1.;
+        let frame = self.present(now)?;
+        let completed = frame.fraction == 1.;
         self.playing = !completed;
         let finish = if completed { self.end(self.run.generation).1 } else { None };
         Some(Tick { frame, finish, completed })

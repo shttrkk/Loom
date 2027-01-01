@@ -28,6 +28,7 @@ pub use loom_runtime::{
     identity::InstanceId,
 };
 pub use page::{
+    ModalSurface, WindowModal, window_modal,
     Hosted, PageFonts, PageStyle, PageText, PageTexts, TypingHost, effect_seen, letters_arrived,
     letters_measured, media_played, page_fonts, page_presented, page_shown, page_wait, picture_shown, shows_edit_menu,
     PageLetter, PageLetters, PageLine, PageSpots, set_dictionary, set_page_spots, set_page_texts, set_text_queries, set_typing_host, wake_for_every_frame, window_finger, window_pointer, window_scroll,
@@ -271,7 +272,7 @@ pub use picture::{VectorPlacement, with_decoded_picture};
 mod picture_layer;
 pub use picture_layer::Rect as PictureRect;
 mod clock;
-pub use clock::{FiniteTrack, continue_window_track, window_track};
+pub use clock::{FiniteTrack, continue_window_track, window_track, window_track_count};
 mod scroll;
 mod menu;
 mod menu_stack;

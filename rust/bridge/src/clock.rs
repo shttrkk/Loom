@@ -218,6 +218,10 @@ fn words_for(slots: usize, running: usize, changes: usize) -> usize {
 
 pub use loom_animation_clock::FiniteTrack;
 
+pub fn window_track_count(clock: u64) -> Option<usize> {
+    held(clock, |clock| clock.timeline.running())
+}
+
 pub fn window_track(clock: u64, place: u64, axis: u8, count: usize) -> Option<FiniteTrack> {
     held(clock, |clock| {
         let timeline = &clock.timeline;
@@ -493,6 +497,7 @@ mod tests {
         let (handle, layer) = open_layer();
         assert!(window_track(0, layer, 2, 1).is_none());
         card_fade(handle, layer, 3., 1., 0.);
+        assert_eq!(window_track_count(handle), Some(1));
         let track = window_track(handle, layer, 2, 1).unwrap();
         assert!(window_track(handle, layer, 2, 2).is_none());
         let motion = loom_render::presentation::Motion::to(10., 0.4, 1., 0., track.end - 3.).unwrap();

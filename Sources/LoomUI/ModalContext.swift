@@ -1,6 +1,7 @@
 import Foundation
 import LoomCore
 import LoomNavigation
+import QuartzCore
 
 extension LoomModalMorph {
     public static var roundedCornerRadius: ((LoomHost) -> CGFloat?)?
@@ -8,17 +9,17 @@ extension LoomModalMorph {
     static func systemReducesMotion() -> Bool { LoomMotionPreferences.reduceMotion }
     static func systemScreenHeight() -> CGFloat? { LoomScreens.frames.first?.height }
 
-    static let settings = LoomModalTransition.Settings(
-        reduceMotion: { LoomModalMorph.reduceMotion() },
-        durationScale: { 1 },
-        snapshot: snapshotImage,
-        configureMask: { $0.actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull()] },
-        prepareViews: { LoomModalMorph.prepare($0.compactMap(\.appKitView), attach: $1) },
-        makeDelegate: LoomAnimationCompletion.init
-    )
-
     static func displayedBounds(_ host: LoomHost) -> CGRect {
-        host.appKitView.map(LoomModalTransition.displayedBounds) ?? host.bounds
+        guard let layer = host.hostLayer else { return host.bounds }
+        let transform = (layer.presentation() ?? layer).transform
+        guard CATransform3DIsAffine(transform) else { return host.bounds }
+        let t = CATransform3DGetAffineTransform(transform)
+        let reply = ModalFlight().send("bounds", [
+            ModalFlight.rect(host.bounds), .list([.double(layer.bounds.width), .double(layer.bounds.height)]),
+            .list([.double(layer.anchorPoint.x), .double(layer.anchorPoint.y)]),
+            .list([t.a, t.b, t.c, t.d, t.tx, t.ty].map { .double($0) })
+        ])
+        return ModalFlight.frame(reply) ?? host.bounds
     }
 
     public static func controlImage(_ host: LoomHost) -> CGImage? {

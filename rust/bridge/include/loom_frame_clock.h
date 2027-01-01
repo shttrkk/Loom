@@ -33,35 +33,4 @@ LoomResidualShift loom_residual_fold(LoomResidualShift motion, uint8_t side, dou
 double loom_residual_elapsed(double begin, double now);
 bool loom_residual_disturbs(const uint8_t *path, size_t length);
 
-
-typedef struct { double width, height; } LoomModalSize;
-typedef struct { double x, y; } LoomModalPoint;
-typedef struct {
-    double radius, controlRadius, border, alpha, shadow;
-    uint8_t corners;
-    bool hasControl;
-} LoomModalStyle;
-typedef struct {
-    double fraction;
-    LoomControlRect box;
-    double radius, corners[4], shadowOpacity, borderWidth, backgroundOpacity, dimOpacity;
-    LoomModalSize control;
-    double controlOpacity;
-    LoomModalPoint position;
-    LoomModalSize content;
-    double contentScale, contentOpacity;
-    LoomModalPoint offset;
-    bool landed, valid;
-} LoomModalFrame;
-typedef struct { bool restore, show, remove, outdated; } LoomModalEnding;
-typedef struct { LoomModalFrame frame; LoomModalEnding finish; bool completed; } LoomModalTick;
-typedef struct { double duration; size_t count; uint64_t generation; } LoomModalTrack;
-typedef struct { LoomControlRect frame, viewport; LoomModalPoint origin, unit; bool live; } LoomModalLanding;
-typedef struct { LoomBridgeAnswer answer; LoomModalTrack track; } LoomModalStart;
-
-LoomModalStart loom_modal_player(LoomModalStyle style, LoomControlRect control, LoomControlRect modal, bool opening, LoomControlRect start, bool starting, LoomModalSize size, LoomModalPoint anchor, LoomModalLanding landing, bool reduced, bool keyframes, double scale, LoomModalFrame *_Nonnull frames, size_t capacity);
-LoomModalTrack loom_modal_redirect(uint64_t id, LoomControlRect modal, LoomModalSize size, double now, double scale, double shadow, LoomModalFrame *_Nonnull frames, size_t capacity);
-LoomModalTick loom_modal_advance(uint64_t id, double now, double shadow);
-LoomModalEnding loom_modal_end(uint64_t id, uint64_t generation, bool cancelled);
-
 #endif

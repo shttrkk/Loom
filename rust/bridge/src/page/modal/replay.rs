@@ -771,3 +771,5 @@ fn modal_page_matches_the_swift_recording() {
     }
     assert_eq!((cases, chains), (24, 300));
 }
+
+mod flight;

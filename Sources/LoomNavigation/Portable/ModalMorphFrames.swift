@@ -1,44 +1,39 @@
-import CLoomBridge
 import Foundation
+import LoomBridge
 import LoomCore
-import LoomGeometry
 
-package struct ModalMorphCorners: Equatable {
-    package let bottomLeft: CGFloat, bottomRight: CGFloat, topRight: CGFloat, topLeft: CGFloat
-}
+package final class ModalFlight {
+    private let rules = LoomRules(document: LoomPlans.morph, trust: .app)
+    package init() {}
+    package var id: UInt64? { rules.pageSession?.handle?.id }
 
-package typealias ModalMorphStyle = LoomModalStyle
-
-extension LoomModalStyle {
-    package init(cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: UInt, borderWidth: CGFloat, backgroundAlpha: CGFloat?, hasControl: Bool) {
-        self.init(radius: cornerRadius, controlRadius: controlCornerRadius, border: borderWidth, alpha: Double(backgroundAlpha ?? 1),
-                  shadow: NavigationLayout.shadowOpacity, corners: UInt8(truncatingIfNeeded: controlCorners), hasControl: hasControl)
-    }
-}
-
-package typealias ModalMorphFrame = LoomModalFrame
-
-extension LoomModalFrame {
-    package var rect: CGRect { box.tokenRect }
-    package var radii: ModalMorphCorners {
-        .init(bottomLeft: corners.0, bottomRight: corners.1, topRight: corners.2, topLeft: corners.3)
-    }
-    package var contentPosition: CGPoint { CGPoint(x: position.x, y: position.y) }
-    package var landingOffset: CGPoint? { landed ? CGPoint(x: offset.x, y: offset.y) : nil }
-    var controlSize: CGSize { CGSize(width: control.width, height: control.height) }
-    var bounds: CGRect { CGRect(origin: .zero, size: rect.size) }
-    package var controlPosition: CGPoint { CGPoint(x: rect.width / 2, y: rect.height / 2) }
-    package var controlBounds: CGRect { CGRect(origin: .zero, size: controlSize) }
-
-    func position(anchor: CGPoint) -> CGPoint {
-        CGPoint(x: rect.minX + anchor.x * rect.width, y: rect.minY + anchor.y * rect.height)
+    package static func rect(_ r: CGRect) -> Value {
+        .list([r.minX, r.minY, r.width, r.height].map { .double($0) })
     }
 
-    static func displayedBounds(_ bounds: CGRect, layerSize: CGSize, anchor: CGPoint, transform t: CGAffineTransform) -> CGRect {
-        let x = layerSize.width * (0.5 - anchor.x), y = layerSize.height * (0.5 - anchor.y)
-        guard abs(t.b) < 0.001, abs(t.c) < 0.001, t.a > 0, t.d > 0,
-              abs(t.a * x + t.c * y + t.tx - x) < 1, abs(t.b * x + t.d * y + t.ty - y) < 1 else { return bounds }
-        let dx = bounds.width * (1 - t.a) / 2, dy = bounds.height * (1 - t.d) / 2
-        return CGRect(x: bounds.minX + dx, y: bounds.minY + dy, width: bounds.width - 2 * dx, height: bounds.height - 2 * dy)
+    package static func frame(_ reply: LoomRecord) -> CGRect? {
+        guard let r = reply["frame"]?.asList?.compactMap(\.asCoordinate), r.count == 4 else { return nil }
+        return CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    }
+
+    package func send(_ event: String, _ fields: [Value] = []) -> LoomRecord {
+        guard var reader = rules.pageSession?.handle?.tell([.string("modal"), .string("flight"), .string(event)] + fields),
+              case let .record(reply) = reader.value() else { return LoomRecord() }
+        return reply
+    }
+
+    package func start(opening: Bool, control: CGRect, modal: CGRect, starting: CGRect?, size: CGSize, anchor: CGPoint,
+                       radius: CGFloat, controlRadius: CGFloat, corners: UInt, border: CGFloat, alpha: CGFloat?, picture: Bool,
+                       landing: Value?, reduced: Bool, scale: Double, surfaces: Value = .null) -> LoomRecord {
+        send("start", [.bool(opening), Self.rect(control), Self.rect(modal), starting.map(Self.rect) ?? .null,
+                       .list([.double(size.width), .double(size.height)]), .list([.double(anchor.x), .double(anchor.y)]),
+                       .list([.double(radius), .double(controlRadius), .int(Int(corners & 15)), .double(border),
+                              .double(alpha ?? 1), .double(NavigationLayout.shadowOpacity), .bool(picture)]),
+                       landing ?? .null, .bool(reduced), .double(scale), surfaces])
+    }
+
+    package func resize(_ modal: CGRect, _ size: CGSize, time: Double, scale: Double) -> LoomRecord {
+        send("resize", [Self.rect(modal), .list([.double(size.width), .double(size.height)]),
+                        .double(time), .double(scale), .double(NavigationLayout.shadowOpacity)])
     }
 }

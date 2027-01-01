@@ -1,126 +1,96 @@
 #if LOOM_PORTABLE
-import CLoomBridge
 import Foundation
-import LoomBridge
 import LoomCore
 import LoomNavigation
 
 final class LoomModalBubble: LoomDocumentModalMorphing, LoomHostMotionPlayer {
     private let request: LoomDocumentModal.MorphRequest
-    private let player: LoomBridgeObject
-    private let content: LoomHostView
-    private let hostDim: LoomColor?
+    private let player = ModalFlight()
     private let bubble = LoomNativeContainerView(nil, takesHits: true)
     private let lens = LoomHostView(frame: .zero)
-    private let picture = SimpleLayer()
-    private let shadow: LoomView
-    private let border: LoomView?
-    private let ink: Value
-    private let landingPlace: CGPoint?
-    private var opens: Bool
-    private var shown = CGRect.zero
+    private let picture = LoomLayerView(SimpleLayer())
+    private let source: AnyObject?
+    private var plan: LoomRecord
+    private var begin: TimeInterval?
+    private(set) var presentedOpeningFrame: CGRect?
 
     init?(_ request: LoomDocumentModal.MorphRequest, reducesMotion: Bool = LoomModalMorph.reduceMotion()) {
-        let host = request.host, live = request.liveControl
-        let style = ModalMorphStyle(cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners.rawValue,
-                                    borderWidth: request.borderWidth, backgroundAlpha: request.background?.alpha, hasControl: request.image != nil)
-        let size = request.liveContent.frame.size
-        let landing = live.map { LoomModalLanding(frame: .init(request.control), viewport: .init(host.convert($0.host.viewport ?? $0.host.bounds, from: $0.host)), origin: .init(x: 0, y: 0), unit: .init(x: 1, y: 1), live: true) }
-        var frame = ModalMorphFrame()
-        let start = loom_modal_player(style, .init(request.control), .init(request.modal), request.opening, .init(request.startingFrame ?? .zero),
-            request.startingFrame != nil, .init(width: size.width, height: size.height), .init(x: 0.5, y: 0.5), landing ?? .init(), reducesMotion, false, 1, &frame, 1)
-        guard let player = try? LoomBridgeObject(start.answer) else { return nil }
-        (self.request, self.player, content, landingPlace) = (request, player, request.liveContent, live?.layer.position)
-        opens = request.opening
-        hostDim = live != nil && host.backgroundColor.alpha > 0 ? host.backgroundColor : nil
-        shadow = Self.box(over: host)
-        border = request.borderWidth > 0 ? Self.box(over: host) : nil
-        ink = .string(request.borderColor?.srgbComponents.map {
-            loomFormatRGBAHex(red: $0.x, green: $0.y, blue: $0.z, alpha: $0.w, uppercase: false)
-        } ?? "clear")
+        self.request = request
+        let live = request.liveControl, host = request.host, content = request.liveContent
+        source = live.map { target -> AnyObject in
+            if target.layer is LoomViewLayer { return target.layer.keeper ?? target.host }
+            return target.layer
+        }
+        func id(_ object: AnyObject?) -> Value { .int(object.map { Int(bitPattern: ObjectIdentifier($0)) } ?? 0) }
+        func color(_ color: LoomColor?) -> Value {
+            .int((color?.components ?? []).reduce(0) { ($0 << 8) | Int((min(1, max(0, $1)) * 255).rounded()) })
+        }
+        let landing = live.map { target in
+            Value.list([ModalFlight.rect(request.control), ModalFlight.rect(host.convert(target.host.viewport ?? target.host.bounds, from: target.host)),
+                         .list([.int(0), .int(0)]), .list([.int(1), .int(1)])])
+        }
+        let size = content.frame.size
+        plan = player.start(opening: request.opening, control: request.control, modal: request.modal, starting: request.startingFrame,
+                            size: size, anchor: CGPoint(x: 0.5, y: 0.5), radius: request.cornerRadius,
+                            controlRadius: request.controlCornerRadius, corners: request.controlCorners.rawValue, border: request.borderWidth,
+                            alpha: request.background?.alpha, picture: request.image != nil, landing: landing, reduced: reducesMotion, scale: 1,
+                            surfaces: .list([id(lens), id(picture), id(source), id(live == nil ? nil : host),
+                                             color(request.background), color(request.borderColor), .double(NavigationLayout.shadowRadius)]))
+        guard plan["accepted"] == .bool(true) else { return nil }
+        bubble.frame = request.modal
+        bubble.masksToBounds = false
         lens.isEventLess = true
-        (picture.contents, picture.cornerRadius, picture.maskedCorners, picture.masksToBounds) = (request.image, request.controlCornerRadius, request.controlCorners, true)
-        for view in views { host.addSubview(view) }
+        lens.frame = CGRect(origin: .zero, size: size)
+        host.addSubview(bubble)
         bubble.addSubview(lens)
-        bubble.addSubview(LoomLayerView(picture))
         lens.takeSubview(content)
-        content.frame = CGRect(origin: .zero, size: content.frame.size)
+        content.frame = lens.bounds
+        if let image = request.image {
+            let layer = picture.hosted
+            picture.frame = CGRect(origin: .zero, size: request.control.size)
+            layer.frame = picture.bounds
+            (layer.contents, layer.cornerRadius, layer.maskedCorners, layer.masksToBounds) = (image, request.controlCornerRadius, request.controlCorners, true)
+            bubble.addSubview(picture)
+        }
         live?.layer.isHidden = false
-        show(frame)
         LoomHostMotion.play(self)
     }
 
-    private var views: [LoomHostView] { [shadow, bubble] + (border.map { [$0] } ?? []) }
     var movesIn: LoomHostWindow? { request.host.window }
-    var isOpening: Bool { presentedOpeningFrame != nil }
-    var presentedOpeningFrame: CGRect? { opens && shown.width > 0 ? shown : nil }
+    var isOpening: Bool { request.opening }
+    var isTracked: Bool { true }
+
+    func flight(for surface: AnyObject) -> UInt64? {
+        surface === lens || surface === picture || surface === source || source != nil && surface === request.host ? player.id : nil
+    }
 
     func advance(to time: TimeInterval) -> Bool {
-        let tick = player.use { loom_modal_advance($0, time, NavigationLayout.shadowOpacity) }
-        guard tick.frame.valid else { return false }
-        show(tick.frame)
-        guard tick.completed else { return true }
-        opens = false
-        finish(tick.finish)
+        guard let begin else { self.begin = time; return true }
+        guard time - begin >= (plan["duration"]?.asDouble ?? 0) else { return true }
+        finish(player.send("end", [plan["generation"] ?? .null]))
         request.completion()
         return false
     }
 
     func cancel() {
         LoomHostMotion.stop(self)
-        opens = false
-        finish(player.use { loom_modal_end($0, 0, true) })
+        let ending = player.send("cancel")
+        finish(ending)
+        presentedOpeningFrame = ModalFlight.frame(ending)
     }
 
     func retarget(to modal: CGRect, contentSize: CGSize) {
-        var frame = ModalMorphFrame()
-        let track = player.use {
-            loom_modal_redirect($0, .init(modal), .init(width: contentSize.width, height: contentSize.height), LoomHostMotion.now(), 1, NavigationLayout.shadowOpacity, &frame, 1)
-        }
-        guard track.count > 0 else { return }
-        show(frame)
-        content.frame = CGRect(origin: .zero, size: contentSize)
+        let next = player.resize(modal, contentSize, time: LoomHostMotion.now(), scale: 1)
+        guard next["accepted"] == .bool(true) else { return }
+        (plan, begin, bubble.frame) = (next, nil, modal)
+        lens.frame = CGRect(origin: .zero, size: contentSize)
+        request.liveContent.frame = lens.bounds
     }
 
-    private static func box(over host: LoomHostView) -> LoomView {
-        let view = LoomView(document: LoomPlans.morph, frame: host.bounds, trust: .app)
-        (view.backgroundToken, view.autoresizingMask, view.acceptsFocus, view.userInteractionEnabled) = ("clear", [.width, .height], false, false)
-        return view
-    }
-
-    private func show(_ frame: ModalMorphFrame) {
-        shown = frame.rect
-        bubble.frame = frame.rect
-        bubble.cornerRadius = frame.radius
-        let corners = [frame.radii.bottomLeft, frame.radii.bottomRight, frame.radii.topLeft, frame.radii.topRight]
-        bubble.maskedCorners = (corners.min() ?? 0) * 2 < CGFloat(frame.radius) ? request.controlCorners : .all
-        bubble.backgroundColor = request.background.flatMap { $0.copy(alpha: $0.alpha * CGFloat(frame.backgroundOpacity)) } ?? .clear
-        let size = CGSize(width: frame.content.width, height: frame.content.height), scale = CGSize(width: frame.contentScale, height: frame.contentScale)
-        lens.frame = CGRect(x: frame.contentPosition.x - size.width / 2, y: frame.contentPosition.y - size.height / 2, width: size.width, height: size.height)
-        lens.pose = { LoomHostViewPose(opacity: nil, offset: .zero, scale: scale) }
-        lens.alphaValue = frame.contentOpacity
-        (picture.bounds, picture.position, picture.opacity) = (frame.controlBounds, frame.controlPosition, Float(frame.controlOpacity))
-        draw(frame, corners, in: shadow, shadow: frame.shadowOpacity, line: 0)
-        if let border { draw(frame, corners, in: border, shadow: 0, line: frame.borderWidth) }
-        if let layer = request.liveControl?.layer, let landingPlace, let offset = frame.landingOffset {
-            layer.position = CGPoint(x: landingPlace.x + offset.x, y: landingPlace.y + offset.y)
-        }
-        if let hostDim { request.host.backgroundColor = hostDim.copy(alpha: hostDim.alpha * CGFloat(frame.dimOpacity)) ?? .clear }
-    }
-
-    private func draw(_ frame: ModalMorphFrame, _ corners: [CGFloat], in box: LoomView, shadow: CGFloat, line: CGFloat) {
-        box.runtime.set("look", .record([
-            "rect": LoomDocumentModal.rectValue(frame.rect), "corners": .list(corners.map { .double($0) }), "ink": ink,
-            "line": .double(line), "blur": .double(NavigationLayout.shadowRadius), "shadow": .double(shadow),
-        ]))
-        box.updateNow()
-    }
-
-    private func finish(_ ending: LoomModalEnding) {
-        guard ending.restore else { return }
-        if let landingPlace { request.liveControl?.layer.position = landingPlace }
-        request.restore(content)
-        if ending.remove { views.forEach { $0.removeFromSuperview() } }
+    private func finish(_ ending: LoomRecord) {
+        guard ending["restore"] == .bool(true) else { return }
+        request.restore(request.liveContent)
+        if ending["remove"] == .bool(true) { bubble.removeFromSuperview() }
     }
 }
 #endif

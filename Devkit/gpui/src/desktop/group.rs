@@ -345,6 +345,7 @@ pub struct Transform {
     pub zoom: [f32; 2],
     pub rect: [f32; 4],
     pub radius: f32,
+    pub corners: Option<[f32; 4]>,
 }
 
 impl Transform {
@@ -359,8 +360,9 @@ impl Transform {
         let bounds = Bounds::from_corners(start, end).intersect(&clip);
         if bounds.is_empty() { return None; }
         let [left, top, width, height] = self.rect;
+        let radii = self.corners.unwrap_or([self.radius * zx.min(zy); 4]);
         let params = vec![start.x.as_f32(), start.y.as_f32(), zx, zy, left * zx + x, top * zy + y,
-            width * zx, height * zy, self.radius * zx.min(zy), opacity, 0., 0.];
+            width * zx, height * zy, radii[0], radii[1], radii[2], radii[3], opacity, 0., 0., 0.];
         let pass = EffectStep::Draw {
             shader: TRANSFORM, vertex: "transform_vert", fragment: "transform_frag",
             bindings: vec![EffectBinding::Image(image.clone()), EffectBinding::Uniform(params.into()), EffectBinding::LinearSampler],

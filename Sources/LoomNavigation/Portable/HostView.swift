@@ -13,12 +13,14 @@ package protocol LoomHostMotionPlayer: AnyObject {
     var movesIn: LoomHostWindow? { get }
     var isWaiting: Bool { get }
     var isTracked: Bool { get }
+    func flight(for surface: AnyObject) -> UInt64?
     func advance(to time: TimeInterval) -> Bool
 }
 
 package extension LoomHostMotionPlayer {
     var isWaiting: Bool { false }
     var isTracked: Bool { false }
+    func flight(for surface: AnyObject) -> UInt64? { nil }
 }
 
 public enum LoomHostMotion {
@@ -31,6 +33,13 @@ public enum LoomHostMotion {
     public static var isRunning: Bool { timeline.hasAnimations || players.contains { !$0.isWaiting } }
     private static var players: [LoomHostMotionPlayer] = []
     private static var moving: [ObjectIdentifier: () -> LoomMoving?] = [:]
+
+    package static func flight(for surface: AnyObject) -> UInt64? {
+        for player in players {
+            if let page = player.flight(for: surface) { return page }
+        }
+        return nil
+    }
 
     package static func play(_ player: LoomHostMotionPlayer) {
         if !players.contains(where: { $0 === player }) { players.append(player) }
@@ -138,7 +147,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var maskedCorners = CACornerMask.all { didSet { if maskedCorners != oldValue { LoomHostMotion.requestFrame(in: window, reason: 133) } } }
     package var blink: Range<Double>? { didSet { if blink != oldValue { LoomHostMotion.requestFrame(in: window, reason: 66) } } }
     open var backgroundColor: LoomColor = .clear { didSet { if backgroundColor != oldValue { LoomHostMotion.requestFrame(in: window, reason: 134) } } }
-    package var hasMotion: Bool { isSliding || isGrowing || isFading }
+    package var hasMotion: Bool { isSliding || isGrowing || isFading || LoomHostMotion.flight(for: self) != nil }
     package var movesIn: LoomHostWindow? { window }
     private final class Travel {
         weak var owner: LoomHostView?
@@ -160,7 +169,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     package var isGrowing: Bool { growth != nil }
     public var isFading: Bool { fading != nil }
     package var pageTrack: UInt64? { superview is LoomNavigationStage || sectionSpeed != nil ? sliding?.place : nil }
-    package var windowTracks: (UInt64?, UInt64?, UInt64?, CGSize) { (sliding?.place, fading?.place, growth?.place, growth?.initial ?? .zero) }
+    package var windowTracks: (UInt64?, UInt64?, UInt64?, CGSize) { (sliding?.place, LoomHostMotion.flight(for: self) ?? fading?.place, growth?.place, growth?.initial ?? .zero) }
     package var clipLag: (viewport: LoomClipLag?, rounded: [LoomClipLag], travel: [CGFloat])?
 
     required public init(frame: CGRect) {

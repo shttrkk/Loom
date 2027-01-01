@@ -1,6 +1,7 @@
 import AppKit
 import CLoomBridge
 import LoomApp; import LoomCore
+import LoomCoreAnimationCA
 import LoomNavigation
 @_exported import struct LoomNavigation.LoomSwipeTracker
 
@@ -257,11 +258,11 @@ extension LoomModalMorph {
     static func systemBeep() { NSSound.beep() }
 
     static func start(_ request: LoomDocumentModal.MorphRequest) -> LoomDocumentModalMorphing? {
-        LoomModalTransition.run(host: request.host, realView: nil, liveContent: request.liveContent, restoreLiveContent: { $0.appKitView.map(request.restore) },
-                                controlImage: request.image, backgroundColor: request.background, borderWidth: request.borderWidth, borderColor: request.borderColor,
-                                cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners,
-                                control: request.control, modal: request.modal, opening: request.opening, liveControl: request.liveControl.map { (layer: $0.layer, host: $0.host) },
-                                startingFrame: request.startingFrame, settings: settings, completion: request.completion)
+        guard let animation = ModalAnimation(request) else {
+            request.completion()
+            return nil
+        }
+        return animation
     }
 }
 
@@ -280,7 +281,168 @@ extension LoomDocumentModalView {
     }
 }
 
-extension LoomModalTransition: LoomDocumentModalMorphing {}
+private final class ModalAnimation: LoomDocumentModalMorphing {
+    private let request: LoomDocumentModal.MorphRequest
+    private let flight = ModalFlight()
+    private let bubble: NSView, shadow: NSView
+    private let paper: CALayer
+    private let layers: [String: CALayer]
+    private var home: CGRect
+    private let unpin: () -> Void
+    private(set) var presentedOpeningFrame: CGRect?
+    var isOpening: Bool { request.opening }
+
+    init?(_ request: LoomDocumentModal.MorphRequest) {
+        self.request = request
+        let content = request.liveContent, host = request.host
+        home = content.frame
+        guard let card = LoomLayerHost.make(frame: request.modal), let backdrop = LoomLayerHost.make(frame: request.modal),
+              let bubble = card.view.appKitView, let shadow = backdrop.view.appKitView else { return nil }
+        let paper = card.layer, shade = backdrop.layer
+        (self.bubble, self.shadow, self.paper) = (bubble, shadow, paper)
+        let landing = request.liveControl.map { live in
+            let points = [CGFloat.zero, 1].map { live.host.convert(CGPoint(x: $0, y: $0), from: host) }
+            return Value.list([ModalFlight.rect(live.host.convert(request.control, from: host)), ModalFlight.rect(live.host.visibleRect)]
+                              + points.map { .list([.double($0.x), .double($0.y)]) })
+        }
+        let plan = flight.start(opening: request.opening, control: request.control, modal: request.modal, starting: request.startingFrame,
+                                size: home.size, anchor: content.layer?.anchorPoint ?? .zero, radius: request.cornerRadius,
+                                controlRadius: request.controlCornerRadius, corners: request.controlCorners.rawValue, border: request.borderWidth,
+                                alpha: request.background?.alpha, picture: request.image != nil, landing: landing, reduced: LoomModalMorph.reduceMotion(),
+                                scale: 1, surfaces: .list([.double(paper.anchorPoint.x), .double(paper.anchorPoint.y)]))
+        guard plan["accepted"] == .bool(true) else { return nil }
+        let mask = LoomPathMask(), picture = CALayer(), scale = host.window?.backingScaleFactor ?? 2
+        mask.anchorPoint = .zero
+        mask.contentsScale = scale
+        shade.shadowColor = CGColor(gray: 0, alpha: 1)
+        shade.shadowOffset = .zero
+        shade.shadowRadius = NavigationLayout.shadowRadius
+        paper.borderColor = request.borderColor
+        picture.contents = request.image
+        picture.cornerRadius = request.controlCornerRadius
+        picture.maskedCorners = request.controlCorners
+        picture.zPosition = 1
+        for layer in [paper, picture] {
+            layer.masksToBounds = true
+            layer.contentsScale = scale
+            if #available(macOS 10.15, *) { layer.cornerCurve = .continuous }
+        }
+        let attach = {
+            host.addSubview(shadow)
+            host.addSubview(bubble)
+            paper.addSublayer(picture)
+        }
+        var reveal: (() -> Void)?
+        if request.liveControl == nil { reveal = LoomModalMorph.prepare([shadow, bubble], attach: attach) }
+        else { attach() }
+        unpin = content.pinSize()
+        content.frame.origin = .zero
+        bubble.addSubview(content)
+        let targets: [String: CALayer?] = [
+            "shadow": shade, "bubble": paper, "mask": mask, "control": picture, "content": content.layer,
+            "landing": request.liveControl?.layer, "dim": host.layer
+        ]
+        layers = targets.compactMapValues { $0 }
+        play(plan)
+        reveal?()
+    }
+
+    func retarget(to modal: CGRect, contentSize: CGSize) {
+        let start = paper.animation(forKey: "modalMorph.position")?.beginTime ?? 0
+        let elapsed = start > 0 ? paper.convertTime(CACurrentMediaTime(), from: nil) - start : 0
+        let plan = flight.resize(modal, contentSize, time: elapsed, scale: 1)
+        guard let w = plan["width"]?.asCoordinate, let h = plan["height"]?.asCoordinate else { return }
+        bubble.frame = modal
+        shadow.frame = modal
+        home.size = CGSize(width: w, height: h)
+        request.liveContent.frame = CGRect(origin: .zero, size: home.size)
+        request.liveContent.layoutSubtreeIfNeeded()
+        play(plan)
+    }
+
+    private func play(_ plan: LoomRecord) {
+        guard case let .record(tracks)? = plan["tracks"], let seconds = plan["duration"]?.asDouble,
+              let times = plan["times"]?.asList?.compactMap({ $0.asDouble.map { NSNumber(value: $0) } }),
+              let generation = plan["generation"] else { return }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
+        for (name, column) in tracks {
+            let parts = name.components(separatedBy: ".")
+            guard parts.count == 2, let layer = layers[parts[0]], let rows = column.asList else { continue }
+            let key = parts[1], color = parts[0] == "dim" ? layer.presentation()?.backgroundColor ?? layer.backgroundColor : request.background
+            let values = rows.compactMap { row -> Any? in
+                guard let v = row.asList?.compactMap(\.asCoordinate), let first = v.first else { return nil }
+                switch key {
+                case "position": return NSValue(point: CGPoint(x: first, y: v[1]))
+                case "bounds": return NSValue(rect: CGRect(x: 0, y: 0, width: first, height: v[1]))
+                case "transform": return NSValue(caTransform3D: CATransform3DMakeScale(first, first, 1))
+                case "backgroundColor": return color.flatMap { $0.copy(alpha: $0.alpha * first) ?? $0 }
+                case "path", "shadowPath": return Self.path(v)
+                default: return NSNumber(value: Double(first))
+                }
+            }
+            guard values.count == times.count else { continue }
+            let animation = CAKeyframeAnimation(key, values: values, times: times, seconds: seconds)
+            animation.isRemovedOnCompletion = false
+            animation.fillMode = .forwards
+            if name == "mask.path" { paper.mask = layer }
+            if name == "landing.position" {
+                animation.isAdditive = true
+                layer.isHidden = false
+            } else {
+                layer.setValue(values.last, forKey: key)
+            }
+            if name == "bubble.position" {
+                animation.delegate = LoomAnimationCompletion { [weak self] _ in
+                    guard let self else { return }
+                    let ending = self.flight.send("end", [generation])
+                    guard ending["accepted"] == .bool(true) else { return }
+                    self.finish(ending)
+                    self.request.completion()
+                }
+            }
+            let suffix = ["landing.position": "liveControl", "dim.backgroundColor": "dim", "mask.path": "maskPath"]
+            layer.add(animation, forKey: "modalMorph." + (suffix[name] ?? key))
+        }
+    }
+
+    private static func path(_ v: [CGFloat]) -> CGPath {
+        let rect = CGRect(x: 0, y: 0, width: v[0], height: v[1])
+        if v.count == 3 { return CGPath(roundedRect: rect, cornerWidth: v[2], cornerHeight: v[2], transform: nil) }
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 0, y: rect.midY))
+        path.addArc(tangent1End: .zero, tangent2End: CGPoint(x: rect.midX, y: 0), radius: v[2])
+        path.addArc(tangent1End: CGPoint(x: rect.width, y: 0), tangent2End: CGPoint(x: rect.width, y: rect.midY), radius: v[3])
+        path.addArc(tangent1End: CGPoint(x: rect.width, y: rect.height), tangent2End: CGPoint(x: rect.midX, y: rect.height), radius: v[4])
+        path.addArc(tangent1End: CGPoint(x: 0, y: rect.height), tangent2End: CGPoint(x: 0, y: rect.midY), radius: v[5])
+        path.closeSubpath()
+        return path
+    }
+
+    func cancel() {
+        presentedOpeningFrame = paper.presentation()?.frame ?? request.control
+        let ending = flight.send("cancel")
+        paper.removeAnimation(forKey: "modalMorph.position")
+        finish(ending)
+    }
+
+    private func finish(_ ending: LoomRecord) {
+        guard ending["restore"] == .bool(true) else { return }
+        layers["landing"]?.removeAnimation(forKey: "modalMorph.liveControl")
+        if let layer = layers["content"] {
+            for key in ["position", "transform", "opacity"] { layer.removeAnimation(forKey: "modalMorph." + key) }
+            layer.transform = CATransform3DIdentity
+            layer.opacity = 1
+        }
+        unpin()
+        request.liveContent.frame = home
+        request.restore(request.liveContent)
+        if ending["remove"] == .bool(true) {
+            bubble.removeFromSuperview()
+            shadow.removeFromSuperview()
+        }
+    }
+}
 
 private extension NSView {
     var hostsVisualEffect: Bool { self is NSVisualEffectView || subviews.contains(where: \.hostsVisualEffect) }
