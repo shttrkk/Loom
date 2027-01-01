@@ -57,7 +57,7 @@ final class DocumentModalOrderTests: HeldMotionTestCase {
             note(keys.closingPress == nil ? "bind" : "bind closing")
         }
         Modal.host.unbind = { [unowned self] _, _ in note("unbind") }
-        Modal.prepareViews = { [unowned self] _, attach in
+        Modal.host.prepare = { [unowned self] _, attach in
             attach()
             note("place")
             return { [unowned self] in note("reveal") }
@@ -68,7 +68,6 @@ final class DocumentModalOrderTests: HeldMotionTestCase {
         reacts = [:]
         observer.map(NotificationCenter.default.removeObserver)
         window.onFocusChange = nil
-        Modal.prepareViews = Modal.platform.prepare
         Modal.host = .init()
         for modal in Modal.presented { modal.dismiss(.noneDelayed(duration: 0)) }
         super.tearDown()

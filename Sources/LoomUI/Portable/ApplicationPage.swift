@@ -86,8 +86,17 @@ public extension LoomView {
     }
 
     static func destination<Host: LoomPlatformView>(id: DocumentID, document: Document, context: LoomUIContext, frame: CGRect, trust: LoomTrust,
+                            over window: LoomPlatformWindow? = nil, covering parent: LoomPlatformView? = nil,
                             mediaVersion: ((String) -> UInt64?)? = nil, mount: @escaping (Host) -> Void) -> Destination {
-        Destination { page, requested, values, environment in
+        let target = window ?? parent?.window
+        let needsWindow = target != nil, needsParent = parent != nil, attached = parent?.window != nil
+        return Destination { [weak target, weak parent] page, requested, values, environment in
+            guard !needsWindow || target?.contentView != nil, !needsParent || parent != nil,
+                  (!attached && parent?.window == nil) || parent?.window === target else { throw PageFailure(.unavailable, .open) }
+            func place(_ host: Host) {
+                (parent ?? target?.contentView)?.addHost(host)
+                mount(host)
+            }
             guard requested == id else { throw PageFailure(.missing, .open) }
             guard values.keys.allSatisfy({ document.slot(named: $0) != nil }) else { throw PageFailure(.missing, .open) }
             var base = context
@@ -99,7 +108,7 @@ public extension LoomView {
                                            images: mediaVersion.map { PageImages(page, $0) })
                 guard let host = view as? Host else { throw PageFailure(.unavailable, .open) }
                 try page.attach(view.session) { next in view.apply(next, context: base.applying(next)) }
-                mount(host)
+                place(host)
                 guard !page.closed else { return }
                 view.session.activateSources()
                 if !page.closed { view.apply(environment, context: nil) }
@@ -112,7 +121,7 @@ public extension LoomView {
             try page.attach(view.runtime) { next in view.apply(next, context: base.applying(next)) }
             view.onEmit = { [weak page] in page?.emit($0, $1) }
             view.apply(environment, context: nil)
-            mount(host)
+            place(host)
             view.startSources()
             view.updateNow()
         }

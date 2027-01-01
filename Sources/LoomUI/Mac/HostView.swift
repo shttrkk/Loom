@@ -55,7 +55,7 @@ open class LoomHostView: NSView, LoomAppearanceView, LoomBackgroundColorView, Lo
     open override func isAccessibilityElement() -> Bool { false }
 
     open override func accessibilityChildren() -> [Any]? {
-        if LoomView.accessibilityTreeEnabled(), window?.contentView === self, let views = LoomDocumentModal.accessibilityChildren(of: self) {
+        if LoomView.accessibilityTreeEnabled(), window?.contentView === self, let views = window?.modals.accessible(in: self) {
             return NSAccessibility.unignoredChildren(from: views)
         }
         return super.accessibilityChildren().map { LoomView.readingOrder($0, nil) }
@@ -135,6 +135,15 @@ open class FlippableView: LoomHostView {
 
 public typealias LoomPlatformView = NSView
 public typealias LoomPlatformWindow = NSWindow
+
+private var modalHostKey: UInt8 = 0
+
+extension NSWindow {
+    var modalHost: AnyObject? {
+        get { objc_getAssociatedObject(self, &modalHostKey) as AnyObject? }
+        set { objc_setAssociatedObject(self, &modalHostKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+}
 public typealias LoomPlatformEvent = NSEvent
 public typealias LoomPlatformResponder = NSResponder
 public typealias LoomPlatformModifiers = NSEvent.ModifierFlags

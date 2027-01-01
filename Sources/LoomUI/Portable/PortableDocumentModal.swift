@@ -20,21 +20,27 @@ public enum LoomModalMorph {
 }
 
 extension LoomDocumentModal {
-    static let platform = PlatformHost(morph: engineMorph, hold: { hideSource($0) }, arrowCursor: { LoomModalMorph.arrowCursor() }, prepare: { _, attach in attach(); return {} }, controlShape: { LoomModalMorph.controlShape($0) })
+    static func arrowCursor() { LoomModalMorph.arrowCursor() }
+
+    static func controlShape(_ view: LoomHostView) -> (radius: CGFloat, corners: LoomPlatformCorners) {
+        LoomModalMorph.controlShape(view)
+    }
+
+    static func prepare(_ views: [LoomHostView], attach: () -> Void) -> () -> Void {
+        attach()
+        return {}
+    }
 
     static func engineMorph(_ request: MorphRequest) -> LoomDocumentModalMorphing? {
         if let bubble = LoomModalBubble(request) { return bubble }
         request.completion()
         return nil
     }
-}
 
-extension LoomHostView: ModalHeldSource {
-    var hostsVisualEffect: Bool { false }
-
-    var heldOpacity: Float? {
-        get { Float(alphaValue) }
-        set { if let newValue { alphaValue = CGFloat(newValue) } }
+    static func hideSource(_ view: LoomHostView) -> () -> Void {
+        let opacity = view.alphaValue
+        view.alphaValue = 0
+        return { [weak view] in view?.alphaValue = opacity }
     }
 }
 

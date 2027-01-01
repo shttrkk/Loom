@@ -287,22 +287,27 @@ extension LoomDocumentModalView {
 
 extension LoomModalMorph: LoomDocumentModalMorphing {}
 
-extension NSView: ModalHeldSource {
+private extension NSView {
     var hostsVisualEffect: Bool { self is NSVisualEffectView || subviews.contains(where: \.hostsVisualEffect) }
-
-    var heldOpacity: Float? {
-        get { layer?.opacity }
-        set { if let newValue { layer?.opacity = newValue } }
-    }
 }
 
 public typealias LoomPlatformLayer = CALayer
 public typealias LoomPlatformCorners = CACornerMask
 
 extension LoomDocumentModal {
-    static let platform = PlatformHost(morph: { LoomModalMorph.start($0) }, hold: { hideSource($0) },
-                                       arrowCursor: { NSCursor.arrow.set() }, prepare: prepare,
-                                       controlShape: { controlShape($0) })
+    static func hideSource(_ view: NSView) -> () -> Void {
+        if view.hostsVisualEffect {
+            let hidden = view.isHidden
+            view.isHidden = true
+            return { [weak view] in view?.isHidden = hidden }
+        }
+        guard let opacity = view.layer?.opacity else { return {} }
+        view.layer?.opacity = 0
+        return { [weak view] in view?.layer?.opacity = opacity }
+    }
+
+    static let engineMorph: (MorphRequest) -> LoomDocumentModalMorphing? = LoomModalMorph.start
+    static func arrowCursor() { NSCursor.arrow.set() }
 }
 
 public typealias LoomDocumentModalBase = LoomPresentationSlot

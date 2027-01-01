@@ -459,7 +459,7 @@ final class PortableMenuTests: HeldMotionTestCase {
 
 final class PortableDocumentModalTests: HeldMotionTestCase {
 
-    private static let chrome = """
+    static let chrome = """
     state requested = nil
     state bw = 0
     state bh = 0

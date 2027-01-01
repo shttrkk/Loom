@@ -99,6 +99,18 @@ final class DocumentModalTests: XCTestCase {
         awaitMain(after: 0.05)
     }
 
+    func testVisualEffectSourceRestoresItsVisibility() {
+        let view = NSView(frame: .zero)
+        view.addSubview(NSVisualEffectView(frame: .zero))
+        for hidden in [false, true] {
+            view.isHidden = hidden
+            let restore = LoomDocumentModal.hideSource(view)
+            XCTAssertTrue(view.isHidden)
+            restore()
+            XCTAssertEqual(view.isHidden, hidden)
+        }
+    }
+
     func testDismissingStackedModalsRestoresTheResponderInTheirWindow() throws {
         let window = window(), first = try content(), second = try content()
         window.key = true
