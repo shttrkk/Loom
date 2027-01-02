@@ -341,6 +341,12 @@ impl<'a> Color<'a> {
             return None;
         }
         let t = t.clamp(0.0, 1.0);
+        if t == 0.0 {
+            return Some(self);
+        }
+        if t == 1.0 {
+            return Some(other);
+        }
         match (self, other) {
             (Self::Pair(a), Self::Pair(b)) => Some(Self::Pair(Box::new((
                 a.0.blend(b.0, mode, t)?,
@@ -354,8 +360,6 @@ impl<'a> Color<'a> {
                 a.clone().blend(b.0, mode, t)?,
                 a.blend(b.1, mode, t)?,
             )))),
-            (a, _) if t == 0.0 => Some(a),
-            (_, b) if t == 1.0 => Some(b),
             (Self::Rgba(a), Self::Rgba(b)) if mode == Blend::Premultiplied => {
                 let a = components(a);
                 let b = components(b);
@@ -847,4 +851,38 @@ fn color_strings_parse_and_round_trip_text() {
     for text in ["accent@0.12", "#ff000080", "#ffffffff|#1c1c1eff", "black@0.5|white@0.5"] {
         assert_eq!(written(Color::parse(text).unwrap()), text);
     }
+}
+
+#[test]
+fn mixing_with_a_themed_color_at_the_ends_keeps_the_chosen_color() {
+    let constants = Constants::default();
+    let mut arena = Arena::default();
+    let mut mix = |op: u8, from: &str, to: &str, t: f64, mode: Option<&str>| -> Option<String> {
+        let a = arena.push_text(from).unwrap();
+        let b = arena.push_text(to).unwrap();
+        let mut args = vec![a, b, Value::Double(t)];
+        if let Some(mode) = mode {
+            args.push(arena.push_text(mode).unwrap());
+        }
+        let value = call(&constants, &mut arena, op, &args).unwrap();
+        match value {
+            Value::Null => None,
+            Value::String(id) => Some(Values { constants: &constants, arena: &arena }.string(id).unwrap().to_owned()),
+            other => panic!("unexpected color value {other:?}"),
+        }
+    };
+    let long_mix = "secondaryBackground+secondaryText~0.5";
+    let long_rgb = format!("mix({},accent,0.5)", "a".repeat(70));
+    for (op, mode) in [(80, None), (88, None), (88, Some("hsb"))] {
+        assert_eq!(mix(op, "#ff0000", "accent|surface", 0.0, mode).as_deref(), Some("#ff0000ff"));
+        assert_eq!(mix(op, "#ff0000", "accent|surface", -0.5, mode).as_deref(), Some("#ff0000ff"));
+        assert_eq!(mix(op, "accent|surface", "#ff0000", 1.0, mode).as_deref(), Some("#ff0000ff"));
+        assert_eq!(mix(op, "accent|surface", "#ff0000", 1.5, mode).as_deref(), Some("#ff0000ff"));
+        assert_eq!(mix(op, "accent|surface", "#ff0000", 0.0, mode).as_deref(), Some("accent|surface"));
+        assert_eq!(mix(op, "#ff0000", "accent|surface", 1.0, mode).as_deref(), Some("accent|surface"));
+    }
+    assert_eq!(mix(80, long_mix, "accent|surface", 0.0, None).as_deref(), Some(long_mix));
+    assert_eq!(mix(80, "accent|surface", long_mix, 1.0, None).as_deref(), Some(long_mix));
+    assert_eq!(mix(88, &long_rgb, "accent|surface", 0.0, None).as_deref(), Some(long_rgb.as_str()));
+    assert_eq!(mix(88, "accent|surface", &long_rgb, 1.0, None).as_deref(), Some(long_rgb.as_str()));
 }
