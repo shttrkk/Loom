@@ -232,6 +232,123 @@ fn first_baseline() {
 }
 
 #[test]
+fn nested_baseline_row_keeps_its_baseline_when_an_icon_comes_before_text() {
+    use loom_runtime::layout::{
+        engine::{Layout, Measurer},
+        style::{AlignCode, Input as StyleInput, LayoutStyle},
+        tree::Tree,
+    };
+
+    struct Fonts(u32);
+    impl Measurer for Fonts {
+        fn text(&mut self, _: &Tree, e: u32, _: f64) -> TextAnswer {
+            let h = if e == self.0 { 40.0 } else { 20.0 };
+            TextAnswer { size: size(40.0, h), reusable: true }
+        }
+
+        fn image(&mut self, _: &Tree, _: u32) -> Size {
+            size(12.0, 12.0)
+        }
+
+        fn first_baseline(&mut self, _: &Tree, e: u32) -> Option<f64> {
+            Some(if e == self.0 { 30.0 } else { 15.0 })
+        }
+    }
+
+    let baseline = AlignCode::new(StyleInput::Text("firstBaseline"));
+    for flexible in [false, true] {
+        let mut layout = Layout::default();
+        let outer = layout.create(
+            Kind::HStack,
+            LayoutStyle { align: baseline, spacing: 8.0, ..Default::default() },
+        );
+        let inner = layout.create(
+            Kind::HStack,
+            LayoutStyle { align: baseline, spacing: 4.0, ..Default::default() },
+        );
+        let icon = layout.create_default(Kind::Image);
+        let tall = layout.create_default(Kind::Text);
+        let side = layout.create_default(Kind::Text);
+        if flexible {
+            let gap = layout.create(Kind::Spacer, LayoutStyle { min_width: 4.0, ..Default::default() });
+            layout.set_children(inner, &[icon, gap, tall]);
+        } else {
+            layout.set_children(inner, &[icon, tall]);
+        }
+        layout.set_children(outer, &[inner, side]);
+        layout.layout(&mut Fonts(tall), outer, size(200.0, 100.0));
+        let tall_baseline = layout.n(inner).frame.y + layout.n(tall).frame.y + 30.0;
+        let side_baseline = layout.n(side).frame.y + 15.0;
+        assert_eq!(tall_baseline, side_baseline, "flexible={flexible}");
+    }
+
+    let mut layout = Layout::default();
+    let outer = layout.create(
+        Kind::HStack,
+        LayoutStyle { align: baseline, spacing: 8.0, ..Default::default() },
+    );
+    let inner = layout.create(
+        Kind::HStack,
+        LayoutStyle { align: baseline, spacing: 4.0, ..Default::default() },
+    );
+    let icon = layout.create_default(Kind::Image);
+    let box_view = layout.create(Kind::Rect, LayoutStyle { width: 10.0, height: 24.0, ..Default::default() });
+    let side = layout.create_default(Kind::Text);
+    layout.set_children(inner, &[icon, box_view]);
+    layout.set_children(outer, &[inner, side]);
+    layout.layout(&mut Fonts(u32::MAX), outer, size(200.0, 100.0));
+    assert_eq!(layout.n(inner).frame.y + layout.n(inner).frame.height, layout.n(side).frame.y + 15.0);
+}
+
+#[test]
+fn a_row_whose_children_align_themselves_answers_by_its_first_baseline() {
+    use loom_runtime::layout::{
+        engine::{Layout, Measurer},
+        style::{AlignCode, Input as StyleInput, LayoutStyle},
+        tree::Tree,
+    };
+
+    struct Fonts(u32);
+    impl Measurer for Fonts {
+        fn text(&mut self, _: &Tree, e: u32, _: f64) -> TextAnswer {
+            TextAnswer { size: size(40.0, if e == self.0 { 40.0 } else { 20.0 }), reusable: true }
+        }
+
+        fn image(&mut self, _: &Tree, _: u32) -> Size {
+            size(12.0, 12.0)
+        }
+
+        fn first_baseline(&mut self, _: &Tree, e: u32) -> Option<f64> {
+            Some(if e == self.0 { 30.0 } else { 15.0 })
+        }
+    }
+
+    let baseline = AlignCode::new(StyleInput::Text("firstBaseline"));
+    for flexible in [false, true] {
+        let mut layout = Layout::default();
+        let row = LayoutStyle { align: baseline, spacing: 4.0, ..Default::default() };
+        let (outer, inner) = (layout.create(Kind::HStack, row), layout.create(Kind::HStack, row));
+        let own = layout.create(
+            Kind::Text,
+            LayoutStyle { align_self: AlignCode::new(StyleInput::Text("top")), ..Default::default() },
+        );
+        let side = layout.create_default(Kind::Text);
+        if flexible {
+            let gap = layout.create(
+                Kind::Spacer,
+                LayoutStyle { align_self: AlignCode::new(StyleInput::Text("top")), ..Default::default() },
+            );
+            layout.set_children(inner, &[own, gap]);
+        } else {
+            layout.set_children(inner, &[own]);
+        }
+        layout.set_children(outer, &[inner, side]);
+        layout.layout(&mut Fonts(own), outer, size(200.0, 100.0));
+        assert_eq!(layout.n(inner).frame.y + 30.0, layout.n(side).frame.y + 15.0, "flexible={flexible}");
+    }
+}
+
+#[test]
 fn changing_text() {
     let data = bytes(CHANGING_TEXT_PAGE);
     let mut session = open(&data, &[], Trust::App);

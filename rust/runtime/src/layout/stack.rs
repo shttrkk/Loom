@@ -229,21 +229,25 @@ impl<M: Measurer> Pass<'_, M> {
                 self.baseline_slots.push((e, inner, saved));
             }
         }
-        let first = self.first_sharing(kids).unwrap_or(0);
-        let lead = self.id(kids, first);
-        let result = (|| {
-            let mut ascent = max(0.0, self.first_baseline(lead, self.sizes[base + first], depth + 1)?);
-            for i in 0..count {
-                let c = self.id(kids, i);
-                if i != first && self.shares_baseline(c) {
-                    let own = self.sizes[base + i];
-                    ascent = max(ascent, self.first_baseline(c, own, depth + 1).unwrap_or(own.height));
-                }
+        let lead = self.first_sharing(kids).unwrap_or(0);
+        let mut has_baseline = false;
+        let mut ascent = 0.0;
+        for i in lead..count {
+            let c = self.id(kids, i);
+            if i == lead || self.shares_baseline(c) {
+                let own = self.sizes[base + i];
+                let line = match self.first_baseline(c, own, depth + 1) {
+                    Some(b) => {
+                        has_baseline = true;
+                        b
+                    }
+                    None => own.height,
+                };
+                ascent = max(ascent, line);
             }
-            Some(ascent)
-        })();
+        }
         self.sizes.truncate(base);
-        result
+        has_baseline.then_some(ascent)
     }
 
     #[allow(clippy::too_many_arguments)]

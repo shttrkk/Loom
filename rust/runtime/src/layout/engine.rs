@@ -1732,13 +1732,47 @@ impl<M: Measurer> Pass<'_, M> {
         }
         let aligned = s.has(flag::BASELINE);
         let row = kind.row() && aligned;
-        let lead = if row { self.first_sharing(kids).unwrap_or(0) } else { 0 };
-        let mut c = self.id(kids, lead);
-        let mut answer = self.n(c).answer;
         let inner = size(
             max(0.0, area.width - s.margin.horizontal() - s.padding.horizontal()),
             max(0.0, area.height - s.margin.vertical() - s.padding.vertical()),
         );
+        if row {
+            if matches!(kind, Kind::HStack | Kind::Button)
+                && (self.is_flexible(e, false) || self.any_flexible(kids, false))
+            {
+                return self.allocated_row_baseline(e, &s, kids, inner, depth).map(|b| top + b);
+            }
+            let lead = self.first_sharing(kids).unwrap_or(0);
+            let mut has_baseline = false;
+            let mut ascent = 0.0;
+            for i in lead..kids.len() {
+                let x = self.id(kids, i);
+                if i != lead && !self.shares_baseline(x) {
+                    continue;
+                }
+                let round = self.n(x).kind == Kind::Circle
+                    && !self.style(x).height.is_finite()
+                    && (kind == Kind::HList || !inner.width.is_finite() || !self.is_flexible(x, false));
+                let line = if round {
+                    let width =
+                        if kind == Kind::HList { INF } else { self.percent_main(x, false, inner.width) };
+                    self.size(x, size(width, inner.height)).height
+                } else {
+                    let own = self.size_height(x, inner.height);
+                    match self.first_baseline(x, own, depth + 1) {
+                        Some(b) => {
+                            has_baseline = true;
+                            b
+                        }
+                        None => own.height,
+                    }
+                };
+                ascent = max(ascent, line);
+            }
+            return has_baseline.then_some(top + ascent);
+        }
+        let mut c = self.id(kids, 0);
+        let mut answer = self.n(c).answer;
         match kind {
             Kind::Fits => {
                 let (choice, chosen) = self.measure_fit(e, kids, inner);
@@ -1747,9 +1781,6 @@ impl<M: Measurer> Pass<'_, M> {
             }
             Kind::ZStack => answer = self.size(c, inner),
             Kind::HStack | Kind::Button | Kind::VStack => {
-                if row && (self.is_flexible(e, false) || self.any_flexible(kids, false)) {
-                    return self.allocated_row_baseline(e, &s, kids, inner, depth).map(|b| top + b);
-                }
                 if !aligned {
                     let mut range = WidthRange::Exact;
                     self.arrange(e, inner, false, false, &mut range, 0.0, 0.0);
@@ -1764,27 +1795,6 @@ impl<M: Measurer> Pass<'_, M> {
         }
         if matches!(kind, Kind::List | Kind::Fits) {
             return Some(top + b);
-        }
-        if row {
-            let mut ascent = max(0.0, b);
-            for i in 0..kids.len() {
-                let x = self.id(kids, i);
-                if x == c || !self.shares_baseline(x) {
-                    continue;
-                }
-                let round = self.n(x).kind == Kind::Circle
-                    && !self.style(x).height.is_finite()
-                    && (kind == Kind::HList || !inner.width.is_finite() || !self.is_flexible(x, false));
-                if round {
-                    let width =
-                        if kind == Kind::HList { INF } else { self.percent_main(x, false, inner.width) };
-                    ascent = max(ascent, self.size(x, size(width, inner.height)).height);
-                } else {
-                    let own = self.size_height(x, inner.height);
-                    ascent = max(ascent, self.first_baseline(x, own, depth + 1).unwrap_or(own.height));
-                }
-            }
-            return Some(top + ascent);
         }
         let a = self.style(c).align_self.own(1).unwrap_or(s.align.axis(1));
         let how = Centering { overflow: s.has(flag::OVERFLOW), ..Default::default() };
