@@ -344,7 +344,8 @@ impl EditMenus {
 
     pub fn choose(&mut self, row: usize) -> Option<EditChoice> {
         let menu = &self.open.as_ref()?.menu;
-        let choice = EditChoice { command: menu.rows.get(row)?.command.clone(), correction: menu.correction.clone() };
+        let row = menu.rows.get(row).filter(|row| row.enabled)?;
+        let choice = EditChoice { command: row.command.clone(), correction: menu.correction.clone() };
         self.close();
         Some(choice)
     }
@@ -579,6 +580,12 @@ mod tests {
         let mut menus = opened();
         menus.press(Point { x: 10., y: 100. });
         assert!(menus.open().is_none() && menus.release(middle(0.)).is_none());
+
+        let mut menus = opened();
+        assert_eq!(menus.choose(1), None);
+        assert!(menus.open().is_some());
+        assert_eq!(menus.choose(0), chosen(EditCommand::Undo));
+        assert!(menus.open().is_none());
 
         let mut menus = opened();
         for key in ["down", "down", "return"] {

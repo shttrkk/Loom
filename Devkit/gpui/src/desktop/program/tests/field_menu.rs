@@ -238,3 +238,32 @@ fn the_menus_of_a_page_read_from_right_to_left_open_towards_the_end_of_the_line(
         }
     }
 }
+
+#[test]
+fn a_screen_reader_cannot_press_a_disabled_edit_menu_item() {
+    let source = r#"
+        state text = "hello"
+        ZStack(alignment: .topLeading) {
+            TextField("Name", text: $text).id("name").frame(width: 300, height: 40).onChange { emit("typed", newValue) }
+        }.frame(width: 300, height: 260, alignment: .topLeading)
+    "#;
+    let mut flags = Vec::new();
+    let (heard, _) = film(source, [300., 260.], |index, page| {
+        match index {
+            0 => page.focus_field("name", false),
+            1 => page.open_menu_at_caret(),
+            2 => {
+                let rows = read_aloud(page);
+                let delete = row(&rows, "Delete");
+                let paste = row(&rows, "Paste");
+                flags.push((delete.flags & (IS_DISABLED | (1 << 5)), paste.flags & (IS_DISABLED | (1 << 5))));
+                act(page, delete, PRESSES, f64::NAN, "");
+            }
+            3 => assert!(page.shows_menu()),
+            _ => return false,
+        }
+        true
+    });
+    assert_eq!(flags, [(IS_DISABLED, 1 << 5)]);
+    assert!(heard.is_empty(), "{heard:?}");
+}

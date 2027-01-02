@@ -244,7 +244,7 @@ impl Page {
             Some(menu.rows.iter().enumerate().map(|(at, row)| (row.title.clone(), row.frame, row.enabled, menu.selected == Some(at))).collect::<Vec<_>>())
         });
         for (part, (title, frame, is_enabled, is_selected)) in (0..).zip(rows.flatten().unwrap_or_default()) {
-            let flags = Allowed::PRESS.0 | if is_enabled { 0 } else { access::DISABLED } | if is_selected { access::FOCUSED } else { 0 };
+            let flags = if is_enabled { Allowed::PRESS.0 } else { access::DISABLED } | if is_selected { access::FOCUSED } else { 0 };
             send(MENU, part, MENU_ITEM, flags, frame, [0.; 4], [&title, "", ""]);
         }
     }
