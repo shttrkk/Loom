@@ -366,16 +366,21 @@ impl System<'_> {
     }
 
     pub(super) fn iso(self, seconds: f64, zone: Input<'_>) -> Result<Option<String>> {
-        let Some((_, offset)) = self.segment(seconds, zone)? else { return Ok(None) };
+        if !(seconds.abs() < 1e15) {
+            return Ok(None);
+        }
         let seconds = seconds - REFERENCE + REFERENCE;
-        let local = seconds.floor() as i64 + offset;
+        let millis = (seconds * 1e3 + 0.5).floor() as i64;
+        let whole = millis.div_euclid(1_000);
+        let Some((_, offset)) = self.segment(whole as f64, zone)? else { return Ok(None) };
+        let local = whole + offset;
         let ([year, month, date], _) = calendar_date(local.div_euclid(DAY));
         let second = local.rem_euclid(DAY);
         let clock = [second / 3_600, second / 60 % 60, second % 60].map(|part| format!("{part:02}")).join(":");
         let fraction = if seconds.fract() == 0. {
             String::new()
         } else {
-            format!(".{:03}", ((seconds * 1e3).floor() as i64).rem_euclid(1_000))
+            format!(".{:03}", millis.rem_euclid(1_000))
         };
         let away = offset.abs();
         let mut place = match offset {

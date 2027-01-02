@@ -994,6 +994,44 @@ mod tests {
     }
 
     #[test]
+    fn iso_dates_round_to_the_nearest_millisecond_across_boundaries() {
+        fn host(question: u8, arguments: &[Input<'_>], say: Say<'_>) {
+            if question == 16 { places(2290, arguments, say) } else { offsets(question, arguments, say) }
+        }
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let system = system(&host);
+        let iso = |at, zone| system.iso(at, zone).unwrap().unwrap();
+        for text in [
+            "2024-06-15T12:30:45.002Z",
+            "2024-03-15T10:20:30.001Z",
+            "2024-06-15T12:30:45.009Z",
+            "2024-06-15T12:30:45Z",
+        ] {
+            let arg = arena.push_text(text).unwrap();
+            let parsed = crate::builtin_table::call(&constants, &mut arena, 65, &[arg]).unwrap();
+            let values = Values { constants: &constants, arena: &arena };
+            let seconds = values.double(values.lookup(parsed, "seconds").unwrap()).unwrap();
+            assert_eq!(iso(seconds, Text("UTC")), text, "{text}");
+        }
+        for (seconds, expected) in [
+            (1_710_547_199.9999, "2024-03-16T00:00:00.000Z"),
+            (-0.0001, "1970-01-01T00:00:00.000Z"),
+            (0.0005, "1970-01-01T00:00:00.000Z"),
+            (-0.001, "1969-12-31T23:59:59.999Z"),
+            (-62_135_596_800.0, "0001-01-03T00:00:00Z"),
+            (253_402_300_799.999, "9999-12-31T23:59:59.999Z"),
+            (-12_219_292_800.0001, "1582-10-15T00:00:00.000Z"),
+        ] {
+            assert_eq!(iso(seconds, Text("UTC")), expected, "{seconds}");
+        }
+        assert_eq!(iso(day(2022, 3, 27) as f64 + 3_599.9999, Null), "2022-03-27T03:00:00.000+02:00");
+        for out in [f64::NAN, f64::INFINITY, -f64::INFINITY, 1e16] {
+            assert_eq!(system.iso(out, Text("UTC")).unwrap(), None, "{out}");
+        }
+    }
+
+    #[test]
     fn the_time_between_two_dates_is_counted_in_its_largest_unit() {
         fn host(question: u8, arguments: &[Input<'_>], say: Say<'_>) {
             if question == 16 { places(2080, arguments, say) } else { offsets(question, arguments, say) }
