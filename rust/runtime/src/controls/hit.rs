@@ -721,7 +721,7 @@ impl HitWalk {
                 if !inside && !(careful && node.escapes_frame) {
                     continue;
                 }
-                if inside && !inside_foreground_clip(node, inside, local) {
+                if !inside_foreground_clip(node, inside, local) {
                     continue;
                 }
                 p = local;

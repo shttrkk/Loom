@@ -276,6 +276,33 @@ fn a_scaled_and_moved_view_is_round_in_its_own_space() {
 }
 
 #[test]
+fn clicks_and_hover_outside_a_masked_view_do_not_hit_clipped_children() {
+    for mask in ["circle", "capsule"] {
+        let source = format!(r#"
+            state below = 0
+            state inside = 0
+            state over = false
+            ZStack(alignment: .topLeading) {{
+                Rect().frame(width: 200, height: 100).onTap {{ below += 1 }}
+                ZStack(alignment: .topLeading) {{
+                    Rect().frame(width: 100, height: 60).offset(x: 40, y: 0).cursor("openHand").onHover {{ over = hovering }}.onTap {{ inside += 1 }}
+                }}.frame(width: 80, height: 60).mask("{mask}")
+            }}
+        "#);
+        let mut view = Pointer::load(test_document(&source), Trust::App, 200., 100.);
+        view.click(at(50., 30.));
+        assert_eq!(view.state()[..2], ["0", "1"], "{mask} inside");
+        view.click(at(75., 5.));
+        assert_eq!(view.state()[..2], ["1", "1"], "{mask} corner");
+        view.click(at(110., 30.));
+        assert_eq!(view.state()[..2], ["2", "1"], "{mask} outside");
+        view.hover(at(110., 30.));
+        assert_eq!(view.state()[2], "false", "{mask} hover");
+        assert_eq!(view.page.cursor_at(at(110., 30.), false).unwrap(), None, "{mask} cursor");
+    }
+}
+
+#[test]
 fn a_change_of_theme_keeps_pointer_backgrounds_in_the_new_palette() {
     let mut view = Pointer::open(fixture!("theme-switch-keeps-pointer-backgrounds-in-the-new-palette"));
     let wear = |view: &mut Pointer, dark| {
