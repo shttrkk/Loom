@@ -118,6 +118,74 @@ fn a_row_reserves_the_spacer_minimum_before_shrinking_labels() {
 }
 
 #[test]
+fn changing_vstack_alignment_between_stretch_and_leading_remeasures_min_width_children() {
+    use loom_runtime::layout::{
+        engine::{Layout, Measurer},
+        style::{AlignCode, Input as StyleInput, LayoutStyle},
+        tree::{ParentChange, Tree},
+    };
+
+    struct Wrapping;
+    impl Measurer for Wrapping {
+        fn text(&mut self, _: &Tree, _: u32, limit: f64) -> TextAnswer {
+            let lines = if limit >= 180.0 { 1.0 } else { 2.0 };
+            TextAnswer { size: size(180.0_f64.min(limit), 20.0 * lines), reusable: true }
+        }
+
+        fn image(&mut self, _: &Tree, _: u32) -> Size {
+            unreachable!()
+        }
+    }
+
+    let build = |align_name: &str| {
+        let mut layout = Layout::default();
+        let stack = layout.create(
+            Kind::VStack,
+            LayoutStyle {
+                width: 100.0,
+                spacing: 8.0,
+                align: AlignCode::new(StyleInput::Text(align_name)),
+                ..Default::default()
+            },
+        );
+        let group = layout.create_default(Kind::Group);
+        let wrapped = layout.create(Kind::Text, LayoutStyle { min_width: 200.0, ..Default::default() });
+        let below = layout.create(Kind::Rect, LayoutStyle { width: 40.0, height: 10.0, ..Default::default() });
+        layout.set_children(group, &[wrapped]);
+        layout.set_children(stack, &[group, below]);
+        layout.layout(&mut Wrapping, stack, size(100.0, 200.0));
+        (layout, stack, wrapped, below)
+    };
+
+    let (fresh_leading, _, fl_wrapped, fl_below) = build("leading");
+    let (fresh_stretch, _, fs_wrapped, fs_below) = build("stretch");
+    assert_eq!(fresh_leading.n(fl_wrapped).frame.height, 20.0);
+    assert_eq!(fresh_stretch.n(fs_wrapped).frame.height, 40.0);
+
+    let (mut live, stack, wrapped, below) = build("stretch");
+    for (align_name, expected_wrapped, expected_below) in [
+        ("leading", fresh_leading.n(fl_wrapped).frame, fresh_leading.n(fl_below).frame),
+        ("stretch", fresh_stretch.n(fs_wrapped).frame, fresh_stretch.n(fs_below).frame),
+    ] {
+        live.set_style(
+            stack,
+            LayoutStyle {
+                width: 100.0,
+                spacing: 8.0,
+                align: AlignCode::new(StyleInput::Text(align_name)),
+                ..Default::default()
+            },
+        );
+        live.begin_marks();
+        live.mark(stack, true, ParentChange::None);
+        live.end_marks();
+        live.layout(&mut Wrapping, stack, size(100.0, 200.0));
+        assert_eq!(live.n(wrapped).frame, expected_wrapped, "{align_name} wrapped");
+        assert_eq!(live.n(below).frame, expected_below, "{align_name} below");
+    }
+}
+
+#[test]
 fn changing_minimum() {
     let data = bytes(CHANGING_MINIMUM_PAGE);
     let mut session = open(&data, &[], Trust::App);

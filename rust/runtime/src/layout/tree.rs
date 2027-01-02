@@ -629,8 +629,7 @@ impl Tree {
 
     pub fn set_style(&mut self, e: u32, style: LayoutStyle) {
         let id = self.styles.intern(style);
-        let old = std::mem::replace(&mut self.m(e).style, id);
-        self.styles.release(old);
+        self.replace_style_id(e, id);
     }
 
     #[inline(always)]
@@ -662,8 +661,34 @@ impl Tree {
     }
 
     pub(super) fn replace_style_id(&mut self, e: u32, id: u32) {
+        let stretch_changed = self.n(e).kind == Kind::VStack
+            && (self.style(e).align.axis(0) == super::style::Align::Stretch)
+                != (self.styles.get(id).align.axis(0) == super::style::Align::Stretch);
         let old = std::mem::replace(&mut self.m(e).style, id);
         self.styles.release(old);
+        if stretch_changed {
+            self.unmeasure_minimum_width_children(e);
+        }
+    }
+
+    fn unmeasure_minimum_width_children(&mut self, e: u32) {
+        let kids = self.n(e).kids;
+        for i in 0..kids.len() {
+            let c = self.id(kids, i);
+            let style = self.style(c);
+            if style.has(flag::HIDDEN) {
+                continue;
+            }
+            if self.n(c).kind.transparent() {
+                self.unmeasure_minimum_width_children(c);
+            } else if !style.min_width.is_nan()
+                && style.max_width != f64::INFINITY
+                && style.align_self.own(0).is_none()
+            {
+                self.unmeasure(c);
+                self.m(c).bits |= bit::PENDING | bit::TOUCHED;
+            }
+        }
     }
 
     pub(super) fn release_style_id(&mut self, id: u32) {
