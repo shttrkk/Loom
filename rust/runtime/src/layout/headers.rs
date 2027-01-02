@@ -529,4 +529,58 @@ mod tests {
         window.top = 130.0;
         assert_eq!(page.pin_holds(rows, &window, &mut pinned), None);
     }
+
+    #[test]
+    fn a_pinned_sticky_header_resizes_and_reflows_with_the_visible_band() {
+        let hex = "4c4f4f4d0a00040008696e66696e697479037265640463656c6c00000000020102000702000003000605120c07020000030a060500081100050b0003280d00050111000502c600028800020013000001001700031d0005030a0003500b0003500013000001020f00012601010201031000022700060a03000302030403060308030a030c030e0310031228010001040d00032200030401000300c500035001050c00000106070000070000";
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        for grid in [false, true] {
+            let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+            let mut page = PageLayout::default();
+            let narrow = Size { width: 100.0, height: 30.0 };
+            page.show(&mut session, &mut Blank, narrow).unwrap();
+            let rows = page.lists.iter().copied().find(|&r| page.has_headers(r)).unwrap();
+            let list = page.layout.tree.host(rows).unwrap();
+            let mut style = *page.layout.tree.style(list);
+            if grid {
+                style.columns = 2;
+            } else {
+                style.set_flag(flag::GRID, false);
+                page.layout.tree.rows_mut(rows).cells = None;
+            }
+            page.layout.tree.set_style(list, style);
+            page.layout.tree.rows_mut(rows).invalidate_offsets();
+            page.layout.tree.invalidate(list);
+            page.show(&mut session, &mut Blank, narrow).unwrap();
+            let scroll = page.window(rows, narrow).unwrap().scroll.unwrap();
+            let sticky = page.facts[&page.identity(rows)].facts.sticky.clone();
+            let target = page.layout.tree.rows(rows).offsets[sticky[1]] - 30.0;
+            assert!(page.scroll_by(scroll, target));
+            page.show(&mut session, &mut Blank, narrow).unwrap();
+            let (views, dy) = page.pinned_views(rows).unwrap();
+            assert!(dy > 0.0);
+            let header = first_shown(&page.layout.tree, views[0]).unwrap();
+            assert_eq!(page.layout.tree.n(header).frame.width, 100.0, "grid={grid}");
+
+            page.layout.visible_resize_only = true;
+            page.layout.resize_margin = 0.0;
+            let wide = Size { width: 240.0, height: 30.0 };
+            page.show(&mut session, &mut Blank, wide).unwrap();
+            let header_row = page.layout.tree.rows(rows).elements[sticky[0]];
+            let header = first_shown(&page.layout.tree, header_row).unwrap();
+            assert_eq!(page.layout.tree.n(header).frame.width, 240.0, "resize grid={grid}");
+
+            page.layout.visible_resize_only = false;
+            page.layout.visible_reflow_only = true;
+            let mut style = *page.layout.tree.style(header);
+            style.height = 36.0;
+            page.layout.tree.set_style(header, style);
+            page.layout.tree.invalidate(header);
+            page.show(&mut session, &mut Blank, wide).unwrap();
+            assert_eq!(page.layout.tree.n(header).frame.height, 36.0, "reflow grid={grid}");
+        }
+    }
 }

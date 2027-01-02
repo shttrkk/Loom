@@ -3458,6 +3458,7 @@ impl PageLayout {
             }
         }
         let mut place = |page: &mut Self| {
+            page.update_pinned_headers(viewport);
             let mut measure = PageMeasurer {
                 native: page.native_loops,
                 frames_only: page.frames_only,
@@ -3499,6 +3500,26 @@ impl PageLayout {
                     self.laid = Some(self.layout_key(viewport));
                 }
                 Ok(())
+            }
+        }
+    }
+
+    fn update_pinned_headers(&mut self, viewport: Size) {
+        for i in 0..self.lists.len() {
+            let rows = self.lists[i];
+            if !self.layout.tree.is_lazy(rows) {
+                continue;
+            }
+            let pinned = if self.holds_headers && self.has_headers(rows) {
+                self.window(rows, viewport)
+                    .and_then(|seen| self.pinned(rows, &seen))
+                    .and_then(|row| self.layout.tree.rows(rows).elements.get(row as usize).copied())
+                    .unwrap_or(NIL)
+            } else {
+                NIL
+            };
+            if self.layout.tree.rows(rows).pinned != pinned {
+                self.layout.tree.rows_mut(rows).pinned = pinned;
             }
         }
     }
