@@ -284,6 +284,118 @@ fn rtl_resize() {
     }
 }
 
+#[test]
+fn changing_layout_direction_on_a_lazy_list_and_grid_mirrors_its_rows_and_cells() {
+    use loom_runtime::layout::{
+        engine::{Layout, Measurer, TextAnswer},
+        style::{Justify, LayoutStyle, flag},
+        tree::{ParentChange, Tree},
+    };
+
+    struct Still;
+    impl Measurer for Still {
+        fn text(&mut self, _: &Tree, _: u32, _: f64) -> TextAnswer {
+            unreachable!()
+        }
+
+        fn image(&mut self, _: &Tree, _: u32) -> Size {
+            unreachable!()
+        }
+    }
+
+    let build_list = |dir: u32| {
+        let mut layout = Layout::default();
+        layout.right_to_left = true;
+        let list = layout.create(Kind::List, LayoutStyle { flags: dir, ..Default::default() });
+        let each = layout.create_default(Kind::ForEach);
+        let row = layout.create_default(Kind::Group);
+        let hstack = layout.create(
+            Kind::HStack,
+            LayoutStyle { spacing: 8.0, justify: Justify::Start, ..Default::default() },
+        );
+        let first = layout.create(Kind::Rect, LayoutStyle { width: 20.0, height: 20.0, ..Default::default() });
+        let second = layout.create(Kind::Rect, LayoutStyle { width: 50.0, height: 20.0, ..Default::default() });
+        layout.set_children(hstack, &[first, second]);
+        layout.set_children(row, &[hstack]);
+        layout.set_children(each, &[row]);
+        layout.set_children(list, &[each]);
+        {
+            let rows = layout.make_lazy(each);
+            rows.elements = vec![row];
+            rows.heights = vec![0.0];
+        }
+        layout.realized(each, 0, row);
+        layout.layout(&mut Still, list, Size { width: 200.0, height: 100.0 });
+        (layout, list, first, second)
+    };
+
+    let (fresh_ltr, _, l1, l2) = build_list(flag::LTR);
+    let (fresh_rtl, _, r1, r2) = build_list(flag::RTL);
+    assert_eq!((fresh_ltr.n(l1).frame.x, fresh_ltr.n(l2).frame.x), (0.0, 28.0));
+    assert_eq!((fresh_rtl.n(r1).frame.x, fresh_rtl.n(r2).frame.x), (180.0, 122.0));
+
+    let (mut live, list, first, second) = build_list(flag::LTR);
+    for (dir, expected) in [
+        (flag::RTL, (fresh_rtl.n(r1).frame, fresh_rtl.n(r2).frame)),
+        (flag::LTR, (fresh_ltr.n(l1).frame, fresh_ltr.n(l2).frame)),
+    ] {
+        live.set_style(list, LayoutStyle { flags: dir, ..Default::default() });
+        live.begin_marks();
+        live.mark(list, true, ParentChange::None);
+        live.end_marks();
+        live.layout(&mut Still, list, Size { width: 200.0, height: 100.0 });
+        assert_eq!((live.n(first).frame, live.n(second).frame), expected, "list dir {dir}");
+    }
+
+    let build_grid = |dir: u32| {
+        let mut layout = Layout::default();
+        layout.right_to_left = true;
+        let grid = layout.create(
+            Kind::List,
+            LayoutStyle { flags: flag::GRID | dir, columns: 2, spacing: 8.0, ..Default::default() },
+        );
+        let each = layout.create_default(Kind::ForEach);
+        let row0 = layout.create_default(Kind::Group);
+        let row1 = layout.create_default(Kind::Group);
+        let cell0 = layout.create(Kind::Rect, LayoutStyle { width: 40.0, height: 30.0, ..Default::default() });
+        let cell1 = layout.create(Kind::Rect, LayoutStyle { width: 40.0, height: 30.0, ..Default::default() });
+        layout.set_children(row0, &[cell0]);
+        layout.set_children(row1, &[cell1]);
+        layout.set_children(each, &[row0, row1]);
+        layout.set_children(grid, &[each]);
+        {
+            let rows = layout.make_lazy(each);
+            rows.elements = vec![row0, row1];
+            rows.heights = vec![0.0, 0.0];
+        }
+        layout.realized(each, 0, row0);
+        layout.realized(each, 1, row1);
+        layout.layout(&mut Still, grid, Size { width: 200.0, height: 100.0 });
+        (layout, grid, cell0, cell1)
+    };
+
+    let (grid_ltr, _, gl0, gl1) = build_grid(flag::LTR);
+    let (grid_rtl, _, gr0, gr1) = build_grid(flag::RTL);
+    assert_eq!((grid_ltr.n(gl0).frame.x, grid_ltr.n(gl1).frame.x), (0.0, 104.0));
+    assert_eq!((grid_rtl.n(gr0).frame.x, grid_rtl.n(gr1).frame.x), (160.0, 56.0));
+
+    let (mut live, grid, cell0, cell1) = build_grid(flag::LTR);
+    for (dir, expected) in [
+        (flag::RTL, (grid_rtl.n(gr0).frame, grid_rtl.n(gr1).frame)),
+        (flag::LTR, (grid_ltr.n(gl0).frame, grid_ltr.n(gl1).frame)),
+    ] {
+        live.set_style(
+            grid,
+            LayoutStyle { flags: flag::GRID | dir, columns: 2, spacing: 8.0, ..Default::default() },
+        );
+        live.begin_marks();
+        live.mark(grid, true, ParentChange::None);
+        live.end_marks();
+        live.layout(&mut Still, grid, Size { width: 200.0, height: 100.0 });
+        assert_eq!((live.n(cell0).frame, live.n(cell1).frame), expected, "grid dir {dir}");
+    }
+}
+
 fn boxes(rows: &[(i64, i64)]) -> Vec<[(&'static str, Input<'static>); 2]> {
     rows.iter().map(|&(id, height)| [("id", Input::Int(id)), ("height", Input::Int(height))]).collect()
 }

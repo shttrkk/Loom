@@ -599,7 +599,7 @@ impl Layout {
             state.revealed = super::tree::NO_REVEAL;
             state.revealed_width = 0.0;
         }
-        if !self.n(e).has(bit::NEEDS) {
+        if old != 0 || !is_zero(self.n(e).frame) || !self.n(e).has(bit::NEEDS) {
             self.invalidate_subtree(e);
         }
     }
