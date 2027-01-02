@@ -2940,6 +2940,7 @@ impl ControlPage {
                 frame.x -= offset.x;
                 frame.y -= offset.y;
                 if let Some(target) = self.targets.get(parent as usize)
+                    && !target.scroll_policy.pager
                     && let Some(mut scroll) = target.scroll
                 {
                     let before = scroll.value;

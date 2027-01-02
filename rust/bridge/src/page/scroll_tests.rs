@@ -2790,3 +2790,49 @@ fn tooltip_regions_cover_visible_rows_scroll_hide_remove_and_sparse_updates() {
     assert_eq!(find(&mut sparse, "active").map(|r| r.y), Some(50.));
     assert_eq!(texts(&mut sparse), ["active"]);
 }
+
+#[test]
+fn focus_reveal_leaves_a_pager_on_its_page() {
+    let source = r#"
+        state p = 0
+        Pager(selection: $p) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Rect().frame(height: 220)
+                    Button("Wide") {}.frame(width: 260, height: 40).margin(leading: 40).id("wide")
+                }
+            }.fillWidth().fillHeight().id("inner")
+            VStack(spacing: 0) {
+                Button("Left") {}.frame(width: 260, height: 40).offset(x: -40).id("left")
+            }
+        }.frame(width: 200, height: 200).id("pager")
+    "#;
+    let mut view = Pointer::sized(source, 200., 200.);
+    let pager = view.named("pager");
+    let inner = view.named("inner");
+    let wide = view.named("wide");
+
+    let reveal = view.page.reveal_steps(wide).unwrap();
+    assert!(!reveal.iter().any(|&(id, _)| id == pager), "reveal_steps moved pager: {reveal:?}");
+    assert!(reveal.iter().any(|&(id, d)| id == inner && d > 0.), "reveal_steps skipped inner: {reveal:?}");
+
+    let tab_steps = view.page.tab_reveal(wide).unwrap();
+    assert!(!tab_steps.iter().any(|&(id, _)| id == pager), "tab_reveal moved pager: {tab_steps:?}");
+    assert!(tab_steps.iter().any(|&(id, d)| id == inner && d > 0.), "tab_reveal skipped inner: {tab_steps:?}");
+
+    let mut view = Pointer::sized(source, 200., 200.);
+    let wide = view.named("wide");
+    view.send(&[Touch::Focus(Some(wide)), Touch::RevealFocus]);
+    assert_eq!(view.offset("pager").x, 0.);
+    assert!(view.offset("inner").y > 0.);
+
+    let mut view = Pointer::sized(source, 200., 200.);
+    view.set(0, Input::Int(1));
+    let pager = view.named("pager");
+    let left = view.named("left");
+    assert_eq!(view.offset("pager").x, 0.);
+    assert!(!view.page.reveal_steps(left).unwrap().iter().any(|&(id, _)| id == pager));
+    assert!(!view.page.tab_reveal(left).unwrap().iter().any(|&(id, _)| id == pager));
+    view.send(&[Touch::Focus(Some(left)), Touch::RevealFocus]);
+    assert_eq!(view.offset("pager").x, 0.);
+}

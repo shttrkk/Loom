@@ -292,6 +292,7 @@ impl Scene<'_> {
             .filter(|&p| p < child)
         {
             if let Some(target) = self.targets.get(parent as usize)
+                && !target.scroll_policy.pager
                 && let Some(s) = target.scroll
                 && let (Some(frame), Some(viewport)) =
                     (self.focus_frame(id), self.focus_frame(parent))
