@@ -5993,7 +5993,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<crate::controls::typing::Outcome<'t>> {
-        use crate::controls::{field_display::FieldUpdate, input_keys::{editor_command, navigation}, secret, token_input, typing::{Keeper, Outcome, Report, Typed, Typing}};
+        use crate::controls::{field_display::FieldUpdate, input_keys::navigation, secret, token_input, typing::{Keeper, Outcome, Report, Typed, Typing, key_command}};
         self.catch_up(surface, host)?;
         self.sync_controls()?;
         self.interaction
@@ -6160,7 +6160,7 @@ impl<'doc> Page<'doc> {
         outcome.stored = committed;
         if has_tokens && let Typed::Key { code, letter, flags } = input {
             outcome.returned &= !props.iter().any(|p| p.key == 35 && p.action.is_some());
-            if !matches!(editor_command(system, code, letter, flags), None | Some("copy:" | "cut:" | "insertNewline:")) {
+            if !matches!(key_command(system, code, letter, flags), None | Some("copy:" | "cut:" | "insertNewline:")) {
                 self.layout.drop_token(instance);
             }
         }

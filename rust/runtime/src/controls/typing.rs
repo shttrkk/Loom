@@ -576,7 +576,7 @@ impl Typing {
         }
         let keeps_view = match input {
             Typed::Focus(..) | Typed::Find(..) | Typed::CancelSearch(_) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) | Typed::Place { .. } => true,
-            Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
+            Typed::Key { code, letter, flags } => matches!(key_command(system, code, letter, flags), None | Some("copy:")),
             Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::SelectUpstream(_) | Typed::Unmark | Typed::Drop { .. } | Typed::Land { .. } => false,
         };
         if !keeps_view {
@@ -729,8 +729,7 @@ impl Typing {
                     }
                     _ => {}
                 }
-                let selector = letter.filter(|name| code == u16::MAX && name.ends_with(':'));
-                let Some(command) = selector.or_else(|| editor_command(system, code, letter, flags)) else {
+                let Some(command) = key_command(system, code, letter, flags) else {
                     out.handled = false;
                     return Ok(out);
                 };
@@ -802,6 +801,10 @@ impl Typing {
         }
         Ok(out)
     }
+}
+
+pub(crate) fn key_command<'a>(system: System, code: u16, letter: Option<&'a str>, flags: u32) -> Option<&'a str> {
+    letter.filter(|name| code == u16::MAX && name.ends_with(':')).or_else(|| editor_command(system, code, letter, flags))
 }
 
 pub(crate) fn submits_with(command: bool, flags: u32) -> bool {
@@ -1225,6 +1228,36 @@ mod tests {
             assert_eq!(apply(Typed::Text("2")).2, shown);
             assert_eq!(apply(Typed::Paste("3")).2, shown);
             assert_eq!(apply(key(123, None, 0)).2, shown);
+        }
+    }
+
+    #[test]
+    fn menu_commands_bring_the_caret_back_into_sight_except_copy() {
+        use crate::controls::field_drag::FieldHold;
+        let held = FieldHold { view: Some([24., 0.]), pressed: Some(3.) };
+        let shown = FieldHold::default();
+        for system in [System::Linux, System::Windows] {
+            let mut field = Typing::new(InstanceId(1), "one two, three", false, 0, system);
+            let rows = Rows::default();
+            field.apply(&AsciiCharacters, &rows, system, Typed::Text("!")).unwrap();
+            field.apply(&AsciiCharacters, &rows, system, Typed::Select([4, 7])).unwrap();
+            let mut run = |input| {
+                field.drag.press(held.view, true, 3.);
+                field.apply(&AsciiCharacters, &rows, system, input).unwrap();
+                field.drag.hold()
+            };
+            let selector = |name, flags| Typed::Key { code: u16::MAX, letter: Some(name), flags };
+            assert_eq!(run(selector("copy:", COMMAND)), held);
+            for (name, flags) in [
+                ("cut:", COMMAND),
+                ("undo:", 0),
+                ("redo:", 0),
+                ("selectAll:", 0),
+                ("delete:", 0),
+                ("moveLeft:", 0),
+            ] {
+                assert_eq!(run(selector(name, flags)), shown, "{system:?} {name}");
+            }
         }
     }
 

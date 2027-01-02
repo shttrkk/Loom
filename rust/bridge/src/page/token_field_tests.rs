@@ -455,3 +455,25 @@ fn unusual_tokens_stay_within_the_field() {
     screen.press("backspace");
     assert_eq!(screen.log(), "remove 0;");
 }
+
+#[test]
+fn a_menu_edit_command_clears_a_selected_token() {
+    use loom_runtime::controls::{
+        characters::AsciiCharacters,
+        input_keys::System,
+        keyboard::COMMAND,
+        typing::{Rows, Typed},
+    };
+    let mut screen = Screen::open(&document(PLAIN, 3, true, "ab", ""), false);
+    let body = screen.body(0);
+    screen.click(body);
+    assert_eq!(screen.selected(), ["P1"]);
+    let send = |screen: &mut Screen, name, flags| {
+        let input = Typed::Key { code: u16::MAX, letter: Some(name), flags };
+        screen.page.type_into(input, &AsciiCharacters, &Rows::default(), System::Linux, screen.surface, &mut Host).unwrap();
+    };
+    send(&mut screen, "copy:", COMMAND);
+    assert_eq!(screen.selected(), ["P1"]);
+    send(&mut screen, "moveToBeginningOfLine:", 0);
+    assert!(screen.selected().is_empty());
+}
