@@ -534,3 +534,52 @@ fn clicking_the_tooltip_opens_the_day_it_names() {
     charts.click(point);
     assert_eq!(charts.calls(), ["zoom 2 1"]);
 }
+
+#[test]
+fn a_scrolled_or_offset_chart_keeps_its_tooltip_sample_under_the_pointer() {
+    let scrolled = format!(
+        r#"Scroll {{
+    VStack(spacing: 0) {{
+        Rect().frame(width: 232, height: 200)
+        Chart(type: .line, series: {LINES}, x: [1, 2, 3], xFormat: "day", zoomable: true)
+            .onZoom {{ emit("zoom", x, index) }}.frame(width: 232, height: 175)
+    }}
+}}.frame(width: 232, height: 175)"#
+    );
+    let mut charts = Charts::open(232., 175., &scrolled);
+    charts.touch(Touch::Wheel {
+        point: at(100., 100.),
+        dx: 0.,
+        dy: -200.,
+        phase: loom_runtime::controls::wheel::Phase::None,
+        momentum: loom_runtime::controls::wheel::Phase::None,
+        precise: true,
+        modifiers: 0,
+        inverted: false,
+    });
+    charts.hover(16., 139.);
+    let tooltip = charts.drawn(0, |list| list.shadows[0].shape.frame);
+    assert_eq!(shown(&charts).unwrap().rows, ["Joined 30", "Left 10"]);
+    let inside = at(tooltip.x + tooltip.width - 1., tooltip.y + 1.);
+    assert!(inside.x > 66., "{tooltip:?}");
+    charts.hover(inside.x, inside.y);
+    assert_eq!(shown(&charts).unwrap().rows, ["Joined 30", "Left 10"]);
+    charts.click(inside);
+    assert_eq!(charts.calls(), ["zoom 1 0"]);
+
+    let shifted = format!(
+        r#"VStack(spacing: 0) {{
+    Chart(type: .line, series: {LINES}, x: [1, 2, 3], xFormat: "day", zoomable: true)
+        .onZoom {{ emit("zoom", x, index) }}.frame(width: 232, height: 175).offset(x: 0, y: 60)
+}}.justify(.start)"#
+    );
+    let mut charts = Charts::open(232., 260., &shifted);
+    charts.hover(16., 199.);
+    let tooltip = charts.drawn(0, |list| list.shadows[0].shape.frame);
+    assert_eq!(shown(&charts).unwrap().rows, ["Joined 30", "Left 10"]);
+    let inside = at(tooltip.x + tooltip.width - 1., tooltip.y + 60. + 1.);
+    charts.hover(inside.x, inside.y);
+    assert_eq!(shown(&charts).unwrap().rows, ["Joined 30", "Left 10"]);
+    charts.click(inside);
+    assert_eq!(charts.calls(), ["zoom 1 0"]);
+}

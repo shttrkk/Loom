@@ -1197,7 +1197,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             w.count(chart.sectors.len())?;
             for sector in chart.sectors { w.floats(&[sector.angle])?; }
-            if let Some(f) = motion.tooltip.get() { w.floats(&[f.x, f.y, f.width, f.height])?; }
+            if let Some(f) = motion.tooltip.get() {
+                w.floats(&[frame.x + f.x, frame.y + f.y, f.width, f.height])?;
+            }
         }
         [Input::Text("pie"), index] => {
             let snapshot = page.snapshot().ok()?;

@@ -780,11 +780,9 @@ impl PageLayout {
         if let Some((hovered, previous)) = self.charts.hovered
             && hovered == element
             && let Some(tooltip) = self.step_scales.view(element).and_then(|motion| motion.tooltip.get())
+            && contains(*tooltip, point)
         {
-            let [x, y] = self.element_origin(element);
-            if contains(*tooltip, Point { x: point.x + x, y: point.y + y }) {
-                return previous;
-            }
+            return previous;
         }
         point
     }

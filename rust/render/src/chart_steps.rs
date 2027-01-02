@@ -714,7 +714,13 @@ impl StepFills {
                     width: plan.width,
                     height,
                 };
-                if let Some(motion) = source.motion { let _ = motion.tooltip.set(box_frame); }
+                if let Some(motion) = source.motion {
+                    let _ = motion.tooltip.set(Frame {
+                        x: box_frame.x - frame.x,
+                        y: box_frame.y - frame.y,
+                        ..box_frame
+                    });
+                }
                 let radius = plan.corner_radius as f32;
                 let shadow_color = if theme.dark { 0x00000059 } else { 0x00000024 };
                 drawing.commands.push(Command::Shadow(drawing.shadows.len() as u32));
