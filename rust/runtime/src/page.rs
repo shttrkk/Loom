@@ -6237,7 +6237,7 @@ impl<'doc> Page<'doc> {
         let update = crate::controls::field_display::FieldUpdate { identity, edit: &edit, key_window: !surface.inactive };
         self.present_with_field(surface, host, false, Some(update), Some(captured))?;
         self.leave_unseen_focus(host)?;
-        if submit {
+        if !events.is_empty() {
             self.follow_field_text(rules)?;
         }
         outcome.handled = takes_press.unwrap_or(true);

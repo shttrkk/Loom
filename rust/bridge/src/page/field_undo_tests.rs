@@ -82,3 +82,22 @@ fn the_edit_menu_offers_what_can_be_done_with_the_selection() {
     assert_eq!(offered(), [0, 0, 0, 0, 1, 0, 1]);
     assert!(crate::free(id));
 }
+
+#[test]
+fn typing_in_a_field_formatted_by_on_change_keeps_the_caret_in_place() {
+    for (initial, at, typed, formatted, caret, next, after) in [
+        ("125", 2, "3", "123-5", 3, "4", "1234-5"),
+        ("abc", 1, "x", "AXBC", 2, "y", "AXyBC"),
+    ] {
+        let id = page(&format!(
+            "state code = \"{initial}\"\nTextField(\"Code\", text: $code).onChange {{ if newValue == \"{raw}\" {{ code = \"{formatted}\" }} }}.frame(width: 200)",
+            raw = format!("{}{typed}{}", &initial[..at], &initial[at..]),
+        ));
+        type_field(id, Typed::Select([at, at]));
+        type_field(id, Typed::Text(typed));
+        assert_eq!(shown(id), (formatted.to_owned(), caret..caret, String::new()));
+        type_field(id, Typed::Text(next));
+        assert_eq!(shown(id), (after.to_owned(), caret + 1..caret + 1, String::new()));
+        assert!(crate::free(id));
+    }
+}
