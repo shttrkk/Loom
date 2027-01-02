@@ -273,3 +273,31 @@ fn a_screen_reader_reads_the_menu_instead_of_the_page() {
     });
     assert_eq!(heard, ["own", "picked 0 2"]);
 }
+
+#[test]
+fn a_menu_opened_over_another_stands_at_the_pointer_and_hears_nothing_of_the_first() {
+    let mut corners = Vec::new();
+    let (heard, _) = chosen("Rect().fill(.blue).fillWidth().fillHeight()", [480., 400.], |index, page| {
+        match index {
+            0 => page.mouse(Mouse::Moved, [40., 30.], false, 1),
+            1 => opened(page, r#"["One","Two"]"#),
+            2 => {
+                corners.push(page.levels()[0].1);
+                page.mouse(Mouse::Moved, [240., 180.], false, 1);
+            }
+            3 => opened(page, r#"["Three","Four"]"#),
+            4 => {
+                corners.push(page.levels()[0].1);
+                let empty = Rc::new(Real(Menu::read(&[], &|_| false)));
+                page.0.is_changed.set(false);
+                assert_eq!(page.open_menu(empty, None, true), Ok(false));
+                assert!(page.0.is_changed.get());
+            }
+            5 => assert!(!page.has_popup()),
+            _ => return false,
+        }
+        true
+    });
+    assert!(heard.is_empty(), "{heard:?}");
+    assert!(corners[1][0] > corners[0][0] + 150. && corners[1][1] > corners[0][1] + 100., "{corners:?}");
+}

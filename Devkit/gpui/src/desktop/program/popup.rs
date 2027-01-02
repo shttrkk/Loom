@@ -208,7 +208,7 @@ impl Page {
     }
 
     pub fn open_menu(&self, rows: Rc<dyn MenuRows>, anchor: Option<Anchor<'_>>, hears_hover: bool) -> Result<bool, String> {
-        self.0.popup.take();
+        self.end_menu();
         let first = rows.rows(0);
         if first.is_empty() {
             return Ok(false);
