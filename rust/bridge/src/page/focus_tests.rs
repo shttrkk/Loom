@@ -356,3 +356,81 @@ fn routed_keys_leave_a_hidden_control_and_a_hidden_parent() {
         assert_eq!(view.state()[0], "1");
     }
 }
+
+#[test]
+fn tab_keeps_its_place_from_a_control_that_skips_tab() {
+    for forward in [true, false] {
+        let mut view = Pointer::open(r#"
+            state tabbable = true
+            VStack {
+                Button("First") {}.id("first")
+                Button("Save") {}.focusable(tabbable).id("save")
+                Button("Next") {}.id("next")
+                Button("Last") {}.id("last")
+            }
+        "#);
+        let save = view.named("save");
+        view.send(&[Touch::Focus(Some(save))]);
+        view.set(0, Input::Bool(false));
+        assert_eq!(view.stops(), view.all(&["first", "next", "last"]));
+        view.send(&[Touch::Traverse { forward }]);
+        let expected = view.named(if forward { "next" } else { "first" });
+        assert_eq!(view.focused(), Some(expected), "opt-out forward={forward}");
+    }
+
+    for forward in [true, false] {
+        let mut view = Pointer::open(r#"
+            state a = ""
+            state b = ""
+            state c = ""
+            VStack {
+                TextField("A", text: $a).frame(width: 100, height: 22).id("first")
+                HStack {
+                    TextField("B", text: $b).frame(width: 100, height: 22).id("inside")
+                }.focusable(false)
+                TextField("C", text: $c).frame(width: 100, height: 22).id("next")
+                Button("Last") {}.id("last")
+            }
+        "#);
+        let inside = view.named("inside");
+        assert_eq!(view.stops(), view.all(&["first", "next", "last"]));
+        assert_eq!(
+            view.page.editor_stop(Some(inside), forward).unwrap().0,
+            Some(view.named(if forward { "next" } else { "first" })),
+            "editor forward={forward}"
+        );
+        view.send(&[Touch::Focus(Some(inside))]);
+        view.send(&[Touch::Traverse { forward }]);
+        let expected = view.named(if forward { "next" } else { "first" });
+        assert_eq!(view.focused(), Some(expected), "container forward={forward}");
+    }
+}
+
+#[test]
+fn tab_keeps_its_place_after_removal_before_a_skipped_sibling() {
+    for sibling in [
+        r#"Rect().frame(width: 80, height: 24).hidden(true)"#,
+        r#"Rect().frame(width: 80, height: 24).opacity(0)"#,
+        r#"Button("Skip") {}.focusable(false)"#,
+    ] {
+        for forward in [true, false] {
+            let mut view = Pointer::open(&format!(r#"
+                state shown = true
+                VStack {{
+                    Button("First") {{}}.id("first")
+                    if shown {{ Button("Middle") {{}}.id("middle") }}
+                    {sibling}
+                    Button("Next") {{}}.id("next")
+                    Button("Last") {{}}.id("last")
+                }}
+            "#));
+            assert_eq!(view.tab(), Some(view.named("first")));
+            assert_eq!(view.tab(), Some(view.named("middle")));
+            view.set(0, Input::Bool(false));
+            assert_eq!(view.focused(), None);
+            view.send(&[Touch::Traverse { forward }]);
+            let expected = view.named(if forward { "next" } else { "first" });
+            assert_eq!(view.focused(), Some(expected), "{sibling} forward={forward}");
+        }
+    }
+}

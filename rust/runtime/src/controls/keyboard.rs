@@ -165,11 +165,12 @@ struct Siblings {
     parent: u32,
     next: u32,
     silent: bool,
+    skips: bool,
 }
 
 enum Visit {
     Skip,
-    Descend(bool),
+    Descend(bool, bool),
     Found,
 }
 
@@ -178,17 +179,17 @@ fn walk_focus(
     nodes: &[FocusNode],
     children: &[u32],
     root: u32,
-    mut visit: impl FnMut(u32, &FocusNode, bool) -> Visit,
+    mut visit: impl FnMut(u32, &FocusNode, bool, bool) -> Visit,
 ) -> Option<Option<u32>> {
     pending.clear();
     let mut budget = nodes.len().checked_sub(1)?;
-    let (mut id, mut silent) = (root, false);
+    let (mut id, mut silent, mut skips) = (root, false, false);
     loop {
         let node = nodes.get(id as usize)?;
-        match visit(id, node, silent) {
+        match visit(id, node, silent, skips) {
             Visit::Found => return Some(Some(id)),
             Visit::Skip => {}
-            Visit::Descend(inherited) => {
+            Visit::Descend(next_silent, next_skips) => {
                 let kids = node.children.slice(children)?;
                 budget = budget.checked_sub(kids.len())?;
                 if kids.iter().any(|&child| child <= id) {
@@ -196,9 +197,14 @@ fn walk_focus(
                 }
                 if let Some(&first) = kids.first() {
                     if kids.len() > 1 {
-                        pending.push(Siblings { parent: id, next: 1, silent: inherited });
+                        pending.push(Siblings {
+                            parent: id,
+                            next: 1,
+                            silent: next_silent,
+                            skips: next_skips,
+                        });
                     }
-                    (id, silent) = (first, inherited);
+                    (id, silent, skips) = (first, next_silent, next_skips);
                     continue;
                 }
             }
@@ -207,6 +213,7 @@ fn walk_focus(
         let range = nodes[group.parent as usize].children;
         id = children[range.start as usize + group.next as usize];
         silent = group.silent;
+        skips = group.skips;
         group.next += 1;
         if group.next == range.count {
             pending.pop();
@@ -233,14 +240,17 @@ impl FocusOrder {
     ) -> Option<&[u32]> {
         self.items.clear();
         self.left_out.clear();
-        walk_focus(&mut self.pending, nodes, logical_children, root, |id, node, silent| {
-            if node.hidden || node.skips_tab {
+        walk_focus(&mut self.pending, nodes, logical_children, root, |id, node, silent, skips| {
+            if node.hidden {
+                self.left_out.push((id, self.items.len() as u32));
                 return Visit::Skip;
             }
             let silent = node.silent || silent;
-            if kept == Some(id)
-                || !node.disabled
-                    && (node.kind == Kind::Field || !silent && !fields_only && node.interactive)
+            let skips = node.skips_tab || skips;
+            if !skips
+                && (kept == Some(id)
+                    || !node.disabled
+                        && (node.kind == Kind::Field || !silent && !fields_only && node.interactive))
             {
                 self.items.push(id);
                 if node.kind == Kind::Button && !node.disabled {
@@ -249,7 +259,7 @@ impl FocusOrder {
             } else {
                 self.left_out.push((id, self.items.len() as u32));
             }
-            Visit::Descend(silent)
+            Visit::Descend(silent, skips)
         })?;
         Some(&self.items)
     }
@@ -292,13 +302,13 @@ impl FocusOrder {
         root: u32,
         matches: impl Fn(u32) -> bool,
     ) -> Option<u32> {
-        walk_focus(&mut self.pending, nodes, children, root, |id, node, _| {
+        walk_focus(&mut self.pending, nodes, children, root, |id, node, _, _| {
             if node.hidden {
                 Visit::Skip
             } else if matches(id) {
                 Visit::Found
             } else {
-                Visit::Descend(false)
+                Visit::Descend(false, false)
             }
         })?
     }
@@ -454,7 +464,7 @@ mod key_tests {
         let children = [1, 3, 2, 4, 5, 6, 6];
         let mut order = FocusOrder::default();
         assert_eq!(order.rebuild(&nodes, &children, 0, None, false), Some(&[5, 2][..]));
-        assert_eq!(order.left_out(), &[(0, 0), (1, 0), (4, 0), (3, 1)]);
+        assert_eq!(order.left_out(), &[(0, 0), (1, 0), (4, 0), (6, 1), (3, 1)]);
         assert_eq!(order.rebuild(&nodes, &children, 0, Some(3), true), Some(&[5, 3][..]));
         nodes[5].children.count = 2;
         assert_eq!(order.rebuild(&nodes, &children, 0, None, false), None);
