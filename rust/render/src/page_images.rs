@@ -579,7 +579,10 @@ impl PageImages {
             }
             let swap = transition(source, &request, layer.element);
             let fade = match &swap {
-                ImageTransition::Page => snapshot.layout.image_fade(layer.element),
+                ImageTransition::Page => snapshot
+                    .layout
+                    .image_fade(layer.element)
+                    .map(|(old, tint, progress)| (old, Some(tint), progress)),
                 ImageTransition::Immediate => None,
                 ImageTransition::Hosted(old, progress) => Some((old.as_str(), None, *progress)),
             };
@@ -594,26 +597,32 @@ impl PageImages {
                     if leaving {
                         face.name = old.into();
                         face.first = face.first.map(|_| First::Leaving);
-                        face.tint_rgba = tint.map(|ink| crate::runtime::packed(ink, 1.));
+                        if let Some(tint) = tint {
+                            face.tint_rgba = tint.map(|ink| crate::runtime::packed(ink, 1.));
+                        }
                     }
                     if let Some((asset, _)) = resolve(source, &mut face, Some(layer.instance))? {
-                        drawing.append(
-                            Picture {
-                                handle: asset.handle,
-                                time: asset.time,
-                                shape: face.shape,
-                                image: face.shape.frame,
-                                tint: asset.tint,
-                                opacity: 1.,
-                                grows: asset.grows,
-                            },
-                            face.placement,
-                            asset.size,
-                            place,
-                            snapshot.layout.layout.scale,
-                            asset.viewport,
-                        )?;
-                        drawing.sample(face.sampling, face.placement);
+                        if let Some(colors) = face.placeholder_gradient {
+                            drawing.append_gradient(face.shape, colors)?;
+                        } else {
+                            drawing.append(
+                                Picture {
+                                    handle: asset.handle,
+                                    time: asset.time,
+                                    shape: face.shape,
+                                    image: face.shape.frame,
+                                    tint: asset.tint,
+                                    opacity: 1.,
+                                    grows: asset.grows,
+                                },
+                                face.placement,
+                                asset.size,
+                                place,
+                                snapshot.layout.layout.scale,
+                                asset.viewport,
+                            )?;
+                            drawing.sample(face.sampling, face.placement);
+                        }
                     }
                     Ok(())
                 })?;

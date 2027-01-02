@@ -788,3 +788,146 @@ fn padding_that_fills_the_frame_leaves_no_picture() {
     let image = sample(r#"Image("full").padding(8).frame(width: 10, height: 10)"#, 2., 10., 10.).unwrap();
     assert!(image.bgra().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0));
 }
+
+#[test]
+fn a_crossfading_picture_keeps_placeholder_gradients_and_hosted_tint() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::{
+        bindings::{PageScene, Prepared},
+        geometry::Affine,
+        list::Revision,
+        page_images::{ImageAsset, ImageTransition, PageImages},
+        runtime::{AccessHost, Page, PageSurface, Size},
+        text::{TextAnswer, TextHost, TextItem},
+    };
+    use loom_runtime::{
+        model::{SlotId, Trust},
+        session::{Event, Input},
+    };
+
+    struct Host;
+    impl AccessHost for Host {}
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            panic!("unexpected text")
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size { width: 4., height: 4. }
+        }
+    }
+
+    let source = r##"
+state name = "photo"
+ZStack {
+    Image(name).frame(width: 4, height: 4).contentMode("stretch").tint("#FF0000").crossfade(0.4)
+}.frame(width: 4, height: 4)
+"##;
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let bytes = loom_compiler::compile(source, &options)
+        .unwrap()
+        .document
+        .encoded()
+        .unwrap();
+    let mut screen = PageSurface {
+        viewport: Size { width: 4., height: 4. },
+        ..Default::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], screen, &mut Host).unwrap();
+    screen.now = 1.;
+    page.step(&[Event::Set(SlotId(0), Input::Text("missing"))], &[], screen, &mut Host)
+        .unwrap();
+    screen.now = 1.2;
+    let snapshot = page.step(&[], &[], screen, &mut Host).unwrap();
+
+    let mut images = PageImages::default();
+    images
+        .prepare_placed(&snapshot, Affine::IDENTITY, |request, _| {
+            if request.name == "missing" {
+                request.placeholder_gradient = Some([0x00ff00ff, 0x0000ffff]);
+                return Ok(Some(ImageAsset {
+                    handle: 0,
+                    size: Size { width: 4., height: 4. },
+                    tint: Some(0x00ff00ff),
+                    time: 0.,
+                    grows: 1.,
+                    viewport: None,
+                }));
+            }
+            Ok(Some(ImageAsset {
+                handle: 7,
+                size: Size { width: 4., height: 2. },
+                tint: request.tint_rgba,
+                time: 0.,
+                grows: 1.,
+                viewport: None,
+            }))
+        })
+        .unwrap();
+    let scene = PageScene::new(
+        &snapshot,
+        Prepared {
+            image_rows: Some((&images, Revision::from(&snapshot))),
+            ..Prepared::default()
+        },
+    );
+    let runtime = scene.frame();
+    let list = DisplayList {
+        commands: &[Command::Layers(loom_render::TableRange {
+            start: 0,
+            count: runtime.display.layers.len() as u32,
+        })],
+        ..DisplayList::default()
+    };
+    let painted = paint_with_pictures(
+        Surface { width: 4., height: 4., scale: 1., effects: true },
+        list,
+        runtime,
+        None,
+        &Tile,
+    )
+    .unwrap();
+    assert!(painted.bgra().chunks_exact(4).any(|px| px[1] > 0 && px[2] > 0 && px[3] > 0));
+
+    let mut hosted = PageImages::default();
+    let mut tints = Vec::new();
+    hosted
+        .prepare_kept(
+            &snapshot,
+            Affine::IDENTITY,
+            &[],
+            &mut tints,
+            |_, _| None,
+            |_, _| None,
+            |_, _, _| ImageTransition::Hosted("photo".into(), 0.5),
+            |seen, request, _| {
+                seen.push((request.name.to_string(), request.tint_rgba));
+                Ok(Some((
+                    ImageAsset {
+                        handle: 7,
+                        size: Size { width: 4., height: 2. },
+                        tint: request.tint_rgba,
+                        time: 0.,
+                        grows: 1.,
+                        viewport: None,
+                    },
+                    None,
+                )))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        tints,
+        [
+            ("photo".to_owned(), Some(0xff00_00ff)),
+            ("missing".to_owned(), Some(0xff00_00ff)),
+        ]
+    );
+}

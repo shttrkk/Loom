@@ -46,7 +46,8 @@ impl Painter<'_> {
                 [] => return Ok(()),
                 _ => {
                     let pictures: Vec<_> = list.pictures.iter().map(|picture| picture.transformed(self.moved)).collect();
-                    let list = DisplayList { pictures: &pictures, ..list };
+                    let quads: Vec<_> = list.quads.iter().map(|quad| quad.transformed(self.moved)).collect();
+                    let list = DisplayList { pictures: &pictures, quads: &quads, ..list };
                     return Painter {
                         fade: self.fade * layer.opacity as f32,
                         ..self.listing(list)

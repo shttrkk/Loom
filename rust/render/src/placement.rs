@@ -291,7 +291,8 @@ impl Placement {
 #[derive(Default)]
 pub struct ImageDrawing {
     pictures: Vec<Picture>,
-    placeholder: Option<Box<(Quad, [ColorStop; 2])>>,
+    quads: Vec<Quad>,
+    stops: Vec<ColorStop>,
     attached: Vec<(usize, Frame)>,
     commands: Vec<Command>,
     layers: Vec<Layer>,
@@ -351,22 +352,27 @@ impl ImageDrawing {
         found
     }
 
-    pub(crate) fn prepare_gradient(&mut self, mut shape: BoxShape, [top, bottom]: [u32; 2]) -> Result<(), Error> {
-        self.clear();
+    pub(crate) fn append_gradient(&mut self, mut shape: BoxShape, [top, bottom]: [u32; 2]) -> Result<(), Error> {
         if shape.radii == [0.; 4] && (shape.frame.width - shape.frame.height).abs() < 1. {
             shape.radii = [(shape.frame.width / 2.) as f32; 4];
         }
-        let gradient = Gradient { angle: 180., stops: crate::TableRange { start: 0, count: 2 } };
-        self.placeholder = Some(Box::new((
-            Quad { shape, gradient: Some(gradient), ..Default::default() },
-            [ColorStop { at: 0., color: top }, ColorStop { at: 1., color: bottom }],
-        )));
-        self.commands.push(Command::Quad(0));
+        let start = self.stops.len() as u32;
+        self.stops.extend([ColorStop { at: 0., color: top }, ColorStop { at: 1., color: bottom }]);
+        let gradient = Gradient { angle: 180., stops: crate::TableRange { start, count: 2 } };
+        let quad = self.quads.len() as u32;
+        self.quads.push(Quad { shape, gradient: Some(gradient), ..Default::default() });
+        self.commands.push(Command::Quad(quad));
         self.list().validate()
     }
 
+    pub(crate) fn prepare_gradient(&mut self, shape: BoxShape, colors: [u32; 2]) -> Result<(), Error> {
+        self.clear();
+        self.append_gradient(shape, colors)
+    }
+
     pub(crate) fn clear(&mut self) {
-        self.placeholder = None;
+        self.quads.clear();
+        self.stops.clear();
         self.pictures.clear();
         self.attached.clear();
         self.commands.clear();
@@ -466,8 +472,8 @@ impl ImageDrawing {
         DisplayList {
             commands: &self.commands,
             pictures: &self.pictures,
-            quads: self.placeholder.as_deref().map_or(&[], |(quad, _)| std::slice::from_ref(quad)),
-            stops: self.placeholder.as_deref().map_or(&[], |(_, stops)| stops.as_slice()),
+            quads: &self.quads,
+            stops: &self.stops,
             sampling: self.sampling,
             attached: &self.attached,
             layers: &self.layers,
