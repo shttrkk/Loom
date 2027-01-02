@@ -166,7 +166,8 @@ pub fn update(
             && !next_selection
                 .and_then(|row| entries.get(row))
                 .is_some_and(|e| e.selectable),
-        clear_hover: hovered.is_some_and(|row| !entries.get(row).is_some_and(|e| e.enabled)),
+        clear_hover: hovered
+            .is_some_and(|row| !entries.get(row).is_some_and(|e| e.selectable && e.enabled)),
     }
 }
 pub fn menu_path(parents: &[Option<usize>], row: usize, out: &mut Vec<usize>) {

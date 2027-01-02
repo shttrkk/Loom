@@ -584,7 +584,13 @@ fn another_submenu_row_under_a_resting_pointer_opens_unless_a_submenu_is_open() 
 
 #[test]
 fn a_row_under_the_pointer_goes_dark_when_it_is_disabled() {
-    for (flags, hovered) in [(ENABLED, Some(0)), (0, None), (SEPARATOR, None)] {
+    for (flags, hovered) in [
+        (ENABLED, Some(0)),
+        (0, None),
+        (SEPARATOR, None),
+        (SEPARATOR | ENABLED, None),
+        (INERT | ENABLED, None),
+    ] {
         let mut stack = open(&[(vec![named(1, "Copy", ENABLED), named(2, "Pin", ENABLED)], None)]);
         stack.pointer(0, on(0), 0.);
         assert_eq!(stack.hovered(0), Some(0));
