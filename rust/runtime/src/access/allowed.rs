@@ -58,7 +58,7 @@ fn takes_press(session: &Session<'_>, instance: u32, kind: Kind, disabled: bool)
     let acts = |key| acts(session, instance, key);
     let bound = last(properties(session, instance)?, key::BINDING).is_some();
     if matches!(kind, Kind::ColorPicker | Kind::TimePicker) {
-        return Ok(true);
+        return Ok(!disabled);
     }
     if disabled && !acts(key::ON_TAP)? {
         return Ok(false);

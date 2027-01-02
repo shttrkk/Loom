@@ -817,6 +817,24 @@ fn a_color_picker_with_a_tap_action_is_pressed_under_its_label() {
 }
 
 #[test]
+fn a_disabled_color_picker_cannot_be_pressed_by_a_screen_reader() {
+    for view in [
+        r##"ColorPicker(color: "#2481cc").accessibility("Tint").disabled(true)"##,
+        r##"ColorPicker(color: "#2481cc").onTap { }.disabled(true)"##,
+    ] {
+        assert_eq!(rights(view, Trust::App).0, 0, "{view}");
+        assert_eq!(rights(view, Trust::User).0, 0, "{view}");
+    }
+    let source = r##"state taps = 0
+        ColorPicker(color: "#2481cc").frame(width: 350, height: 122).onTap { taps += 1 }.accessibility("Tint").disabled(true).id("view")"##;
+    let mut screen = open(source, Trust::App);
+    screen.click(at(20., 20.));
+    assert_eq!(screen.state().last().unwrap(), "0");
+    assert!(!performed(&mut screen, loom_runtime::page::AccessAction::Press));
+    assert_eq!(screen.state().last().unwrap(), "0");
+}
+
+#[test]
 fn only_sliders_that_write_their_value_and_adjustable_views_are_adjusted() {
     let adjustable = "Rect().accessibilityAdjustable(increment: { v = 1 }, decrement: { v = 0 })";
     for (view, adjusts) in [
