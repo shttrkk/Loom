@@ -868,6 +868,9 @@ impl Simulation {
             }
             self.walls = Self::raise_walls(&mut self.world, &self.config, size);
         }
+        if resized {
+            self.resize_camera();
+        }
         if old.layers != self.config.layers {
             self.names = LayerNames::declared(&self.config.layers);
         }

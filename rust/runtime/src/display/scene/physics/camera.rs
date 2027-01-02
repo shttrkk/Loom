@@ -5,6 +5,7 @@ use loom_scene_2d::{CameraState, CameraView, Point};
 #[derive(Default)]
 pub(super) struct Tracking {
     config: Option<View>,
+    size: Option<Point>,
     pub(super) state: CameraState,
     pub(super) pending: f32,
     pub(super) reaim: bool,
@@ -48,6 +49,18 @@ impl Simulation {
                 .step(self.clock.dt() as f32, self.size, position, velocity);
         }
     }
+
+    pub(super) fn resize_camera(&mut self) {
+        let Some(track) = self.tracking.as_ref() else {
+            return;
+        };
+        let Some(config) = &track.config else { return };
+        let (position, _) = self.camera_target(config, track.fallback);
+        if let Some(track) = &mut self.tracking {
+            track.state.resize(self.size, position, self.config.paused);
+            track.size = Some(self.size);
+        }
+    }
 }
 
 impl Simulations {
@@ -60,10 +73,11 @@ impl Simulations {
         density: f64,
     ) -> Option<CameraView> {
         let sim = self.worlds.get_mut(&id)?;
-        if sim.size != size || sim.reset_pending {
+        if sim.reset_pending {
             return None;
         }
         let (position, _) = sim.camera_target(view, fallback);
+        let same_size = sim.size == size;
         let track = sim.tracking.get_or_insert_with(Default::default);
         if track.config.as_ref() != Some(view) {
             view.configure(
@@ -72,12 +86,16 @@ impl Simulations {
                 sim.config.seed,
                 sim.config.paused,
                 position,
-                if track.config.is_none() { sim.camera } else { None },
+                if track.config.is_none() && same_size { sim.camera } else { None },
             );
             track.config = Some(view.clone());
+            track.size = Some(size);
             if track.pending > 0. {
                 track.state.shake(std::mem::take(&mut track.pending));
             }
+        } else if track.size != Some(size) {
+            track.state.resize(size, position, sim.config.paused);
+            track.size = Some(size);
         }
         if track.fallback != fallback && !sim.config.paused {
             track.reaim = true;

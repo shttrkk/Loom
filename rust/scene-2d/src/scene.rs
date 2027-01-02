@@ -179,6 +179,9 @@ impl Scene {
                 ),
             }
         }
+        if self.camera.view().is_some_and(|view| view.size != input.size) {
+            self.camera.resize(input.size, input.target, input.paused);
+        }
         let dt = if input.paused { 0. } else { input.dt };
         let mut resampled = false;
         if dt > 0. {

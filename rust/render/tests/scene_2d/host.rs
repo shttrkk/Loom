@@ -611,6 +611,63 @@ VStack { Physics(bounds: false, paused: true, camera: .fixed(at: [x, 50])) { Rec
 }
 
 #[test]
+fn resizing_a_2d_scene_keeps_its_camera_clamped_and_on_its_target() {
+    let camera_box = |lab: &Lab<'_>| {
+        let mut rect = [0.; 4];
+        lab.session()
+            .scene_call("p2d.camera", &[], false, |v, r| {
+                rect = ["x", "y", "w", "h"].map(|k| v.double(field(v, r, k)).unwrap());
+            })
+            .unwrap();
+        rect
+    };
+
+    let follow = compile(
+        r#"
+import p2d
+state w = 200
+VStack {
+    Physics(gravity: [0, 0], world: [800, 400], camera: .follow("hero", zoom: 1, smoothing: 0)) {
+        Rect().frame(width: 10, height: 10).offset(x: 95, y: 45).body(.dynamic).id("hero")
+    }.frame(width: w, height: 100).id("world")
+}
+"#,
+    );
+    let mut lab = Lab::new(&follow);
+    lab.act("p2d.velocity", &[Input::Text("hero"), Input::Int(1300), Input::Int(0)]);
+    lab.run(30);
+    lab.act("p2d.velocity", &[Input::Text("hero"), Input::Int(0), Input::Int(0)]);
+    lab.run(5);
+    assert!(lab.place("hero")[0] > 700.);
+    assert_eq!(camera_box(&lab), [600., 0., 200., 100.]);
+    lab.set(0, Input::Int(400));
+    assert_eq!(camera_box(&lab), [400., 0., 400., 100.]);
+    lab.run(2);
+    assert_eq!(camera_box(&lab), [400., 0., 400., 100.]);
+
+    let fixed = compile(
+        r#"
+import p2d
+state w = 200
+VStack {
+    Physics(world: [800, 400], paused: true, camera: .fixed(at: [50, 50])) {
+        Rect().frame(width: 10, height: 10).body(.dynamic)
+    }.frame(width: w, height: 100).id("world")
+}
+"#,
+    );
+    let mut lab = Lab::new(&fixed);
+    lab.run(1);
+    assert_eq!(camera_box(&lab), [0., 0., 200., 100.]);
+    lab.set(0, Input::Int(400));
+    lab.run(1);
+    assert_eq!(camera_box(&lab), [0., 0., 400., 100.]);
+    lab.set(0, Input::Int(200));
+    lab.run(1);
+    assert_eq!(camera_box(&lab), [0., 0., 200., 100.]);
+}
+
+#[test]
 fn removing_the_container_empties_the_world() {
     let bytes = compile(
         r#"state on = true

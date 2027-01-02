@@ -515,3 +515,42 @@ fn testAFinishedOneShotClipPlaysAgainWhenItIsNamedAgain() {
     s.frame(&[c(Some("attack"))], 0., false, false);
     assert_eq!(s.picture(id).unwrap().part.x, 0);
 }
+
+#[test]
+fn scene_frame_resizes_camera_within_world_bounds_while_paused() {
+    struct NoPhysics;
+    impl Physics for NoPhysics {
+        fn create_static(&mut self, _: [f32; 2], _: &Options) -> Option<i32> { None }
+        fn shape(&mut self, _: i32, _: Shape) {}
+        fn destroy(&mut self, _: i32) {}
+        fn wake_movers(&mut self) {}
+    }
+    let mut scene = Scene::default();
+    let mut world = NoPhysics;
+    let input = |size| FrameInput {
+        size,
+        world_size: Some([800., 400.]),
+        device_scale: 1.,
+        physics_scale: 50.,
+        target: None,
+        velocity: [0.; 2],
+        gravity: [0.; 2],
+        bounds: true,
+        paused: true,
+        dt: 0.,
+        alpha: 1.,
+        trust: Trust::App,
+        seed: 1,
+        particle_budget: None,
+        other_particles: 0,
+        sprite_events: false,
+        sprite_ends: false,
+    };
+    let fixed = CameraOptions { fixed: true, at: Some([50., 50.]), ..Default::default() };
+    let first = scene.frame(&[Command::Camera(Some(fixed))], &input([200., 100.]), &mut world);
+    assert_eq!(first.camera.unwrap().visible(), [0., 0., 200., 100.]);
+    let wider = scene.frame(&[], &input([400., 100.]), &mut world);
+    assert_eq!(wider.camera.unwrap().visible(), [0., 0., 400., 100.]);
+    let narrower = scene.frame(&[], &input([200., 100.]), &mut world);
+    assert_eq!(narrower.camera.unwrap().visible(), [0., 0., 200., 100.]);
+}
