@@ -726,4 +726,77 @@ mod tests {
     fn every_frame_of_a_large_loop_reaches_the_host_in_order() {
         assert_eq!(walk(12, "frames:large:loop", 1280, 6, 14), (0..14).map(|position| position % 6).collect::<Vec<_>>());
     }
+
+    fn settle_numbered(element: u64, name: &str, side: u32, info: Option<FrameInfo>) -> (LoomReel, Vec<u32>, u32, usize) {
+        let (mut key, mut numbers) = ([0; 64], vec![ReelFrame::default(); 1024]);
+        let mut made_for = std::collections::HashMap::new();
+        let mut held = std::collections::HashSet::new();
+        let mut flags = 0;
+        let mut dropped = [0; 256];
+        for _ in 0..600 {
+            let reel = show_at(1., element, name, visible(side), &mut numbers);
+            loop {
+                let count = released(&mut dropped);
+                for &picture in &dropped[..count] {
+                    held.remove(&picture);
+                }
+                if count < dropped.len() {
+                    break;
+                }
+            }
+            flags |= reel.flags;
+            if reel.flags & PREVIEW == 0 && reel.count > 0 || flags & FAILED != 0 {
+                let pictures = numbers[..reel.count as usize].iter().map(|frame| made_for[&frame.picture]).collect();
+                return (reel, pictures, flags, held.len());
+            }
+            loop {
+                let ask = take_ask(&mut key);
+                match ask.kind {
+                    0 => break,
+                    1 => opened(ask.request, &key[..ask.key_length as usize], info),
+                    2 => {
+                        let mut made = vec![0; ask.count as usize];
+                        let size = (ask.width * ask.height * 4) as usize;
+                        assert!(delivered(ask.request, ask.width as usize * 4, &vec![0; size * ask.count as usize], &mut made));
+                        for (at, &picture) in made.iter().enumerate() {
+                            if picture != 0 {
+                                held.insert(picture);
+                                made_for.insert(picture, ask.first + at as u32 * ask.step);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        panic!("nothing arrived for {name}");
+    }
+
+    #[test]
+    fn a_loop_arrives_whole_with_its_pictures_in_order() {
+        let info = Some(FrameInfo { width: 512, height: 512, frames: 180, rate: 30, tintable: true });
+        let (reel, pictures, flags, _) = settle_numbered(13, "frames:whole:loop", 8, info);
+        assert_eq!(pictures, (0..180).collect::<Vec<_>>());
+        assert_eq!((reel.piece, reel.passes, reel.length, reel.total), (0, 0, 180, 180));
+        assert_ne!(flags & LOADED, 0);
+        forget(13);
+    }
+
+    #[test]
+    fn a_range_too_large_arrives_as_two_pieces() {
+        let info = Some(FrameInfo { width: 512, height: 512, frames: 180, rate: 30, tintable: true });
+        let (reel, pictures, _, held) = settle_numbered(14, "frames:large:loop", 512, info);
+        assert_eq!(pictures, (0..16).collect::<Vec<_>>());
+        assert_eq!((reel.piece, reel.number, reel.length), (8, 0, 180));
+        assert!(held <= 64);
+        forget(14);
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_opened_is_told() {
+        let (reel, pictures, flags, _) = settle_numbered(15, "frames:gone:loop", 8, None);
+        assert!(pictures.is_empty());
+        assert_eq!((reel.count, flags & FAILED), (0, FAILED));
+        forget(15);
+    }
 }

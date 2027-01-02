@@ -51,24 +51,6 @@ final class FrameReelsTests: XCTestCase {
         return .init(element: element, plan: .init(), frames: [], pictures: [])
     }
 
-    func testALoopArrivesWholeWithItsPicturesInOrder() {
-        let element = reels.element()
-        let shown = settled(element, "frames:whole:loop", side: 8)
-        XCTAssertEqual(shown.pictures, Array(0..<180))
-        XCTAssertEqual([shown.plan.piece, shown.plan.passes, shown.plan.length], [0, 0, 180])
-        XCTAssertEqual(shown.events, [LoomMediaPlaybackEvent.loaded(frames: 180)])
-        reels.forget(element)
-    }
-
-    func testARangeTooLargeArrivesAsTwoPieces() {
-        let element = reels.element()
-        let shown = settled(element, "frames:large:loop", side: 512)
-        XCTAssertEqual(shown.pictures, Array(0..<16))
-        XCTAssertEqual([shown.plan.piece, UInt32(shown.plan.number), shown.plan.length], [8, 0, 180])
-        XCTAssertLessThanOrEqual(reels.held, 64)
-        reels.forget(element)
-    }
-
     func testAColourIsMadeOnceAndTheNextCallHasIt() {
         let element = reels.element()
         let shown = settled(element, "frames:tinted:loop:tint:from=0:to=3", side: 8)
@@ -105,12 +87,6 @@ final class FrameReelsTests: XCTestCase {
         XCTAssertEqual(reels.tintedCount, 8)
         XCTAssertEqual(painted(first, 2), [2, 3, 4, 5])
         XCTAssertEqual(reels.tintedCount, 4)
-    }
-
-    func testAKeyThatCannotBeOpenedIsTold() {
-        let element = reels.element()
-        XCTAssertEqual(settled(element, "frames:gone:loop", side: 8).events, [LoomMediaPlaybackEvent.failed()])
-        reels.forget(element)
     }
 }
 #endif

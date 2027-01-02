@@ -36,8 +36,6 @@ final class LoomReels<Picture>: @unchecked Sendable {
     private var waiting: [Substring: [UInt64: () -> Void]] = [:]
     private var elements: UInt64 = 0
 
-    var held: Int { pictures.count }
-
     init(make: @escaping (LoomFrameBytes, Int, Int, Int) -> [Picture]?) { self.make = make }
 
     func element() -> UInt64 { elements += 1; return elements }
